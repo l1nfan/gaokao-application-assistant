@@ -1,0 +1,42 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: gaokao-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      timeout: 3000ms
+  # Nacos 注册发现：本地未启动 Nacos 时保持关闭，路由使用下方静态地址。
+  # 启动 Nacos 后改为 true，并把 routes 的 uri 改成 lb://user-service 等。
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+        server-addr: 127.0.0.1:8848
+    gateway:
+      # 避免下游长查询无限挂起；前端 axios 超时 15s，这里放宽到 30s
+      httpclient:
+        connect-timeout: 3000
+        response-timeout: 30s
+      routes:
+        - id: user-service
+          uri: http://127.0.0.1:8081
+          predicates:
+            - Path=/api/user/**
+        - id: data-service
+          uri: http://127.0.0.1:8082
+          predicates:
+            - Path=/api/data/**
+        - id: recommend-service
+          uri: http://127.0.0.1:8083
+          predicates:
+            - Path=/api/recommend/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
