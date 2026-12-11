@@ -1,0 +1,118 @@
+# -*- coding: utf-8 -*-
+"""广东 2026 数据导入验收：一分一段、控制线、本科批投档线、2026 推荐可用。"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+import pymysql
+
+sys.stdout.reconfigure(encoding="utf-8")
+BASE = "http://127.0.0.1:8080"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+fails = []
+
+
+def password():
+    value = os.environ.get("MYSQL_PASSWORD")
+    if value:
+        return value
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "fyp-server", ".env")
+    for line in open(path, encoding="utf-8-sig"):
+        line = line.strip()
+        if line.startswith("MYSQL_PASSWORD="):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(BASE + path,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 method=method)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with opener.open(req, timeout=120) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        try:
+            return e.code, json.loads(raw)
+        except Exception:
+            return e.code, {"code": e.code, "message": raw[:200]}
+
+
+def check(name, cond, detail=""):
+    print(("  PASS  " if cond else "  FAIL  ") + name + ("  " + str(detail) if detail else ""))
+    if not cond:
+        fails.append(name)
+
+
+conn = pymysql.connect(host="127.0.0.1", user="root", password=password(),
+                       database="gaokao", charset="utf8mb4")
+cur = conn.cursor()
+
+print("=== 2026 一分一段/控制线 ===")
+cur.execute("""SELECT category, batch, control_line, COUNT(*), MIN(score_value), MAX(score_value),
+                      MAX(cumulative_count)
+               FROM score_ranking WHERE province='广东' AND exam_year=2026
+               GROUP BY category, batch, control_line ORDER BY category, batch""")
+rows = cur.fetchall()
+for row in rows:
+    print("  ", row)
+check("2026 一分一段共 4 组（物理/历史 × 本科/专科）", len(rows) == 4)
+check("物理本科控制线 425、历史本科 440", any(r[0] == "物理类" and r[1] == "本科批" and r[2] == 425 for r in rows)
+      and any(r[0] == "历史类" and r[1] == "本科批" and r[2] == 440 for r in rows))
+
+print("\n=== 2026 本科批投档线 ===")
+cur.execute("""SELECT category, COUNT(*), COUNT(DISTINCT school_name)
+               FROM school_admission_score WHERE province='广东' AND exam_year=2026
+               GROUP BY category ORDER BY category""")
+school_rows = cur.fetchall()
+print("  ", school_rows)
+check("物理/历史 2026 投档线已入库", len(school_rows) == 2
+      and all(r[1] > 1000 for r in school_rows))
+cur.execute("""SELECT min_score, min_rank, batch_line_diff, school_province, is_985
+               FROM school_admission_score
+               WHERE province='广东' AND exam_year=2026 AND category='物理类'
+                 AND school_name='北京大学' AND major_group='（205）'""")
+pg = cur.fetchone()
+print("   北大物理205:", pg)
+check("北大物理投档线解析正确", pg is not None and pg[0] == 690 and pg[1] == 110
+      and pg[2] == 265 and pg[3] == "北京" and pg[4] == 1, pg)
+
+print("\n=== 2026 一分一段换算/控制线接口 ===")
+status, body = call("GET", "/api/data/ranking/score-to-rank?province=%E5%B9%BF%E4%B8%9C"
+                            "&examYear=2026&category=%E7%89%A9%E7%90%86%E7%B1%BB&score=600")
+check("2026 分数→位次可查", status == 200 and body.get("code") == 0
+      and (body.get("data") or {}).get("scoreValue") == 600,
+      f"{status} {body.get('code')}")
+status, body = call("GET", "/api/data/ranking/control-lines?province=%E5%B9%BF%E4%B8%9C"
+                            "&examYear=2026&category=%E7%89%A9%E7%90%86%E7%B1%BB")
+lines = (body.get("data") or []) if body.get("code") == 0 else []
+check("2026 控制线接口返回本科 425", any(x.get("batch") == "本科批" and x.get("controlLine") == 425
+                                          for x in lines), lines)
+
+print("\n=== 2026 推荐 ===")
+status, body = call("POST", "/api/recommend/recommendation", {
+    "province": "广东", "category": "物理类", "examYear": 2026,
+    "score": 600, "batch": "本科批", "limitPerLayer": 3
+})
+data = body.get("data") or {}
+layers = data.get("layers") or {}
+check("游客可用 2026 推荐", status == 200 and body.get("code") == 0
+      and data.get("candidate", {}).get("examYear") == 2026
+      and all((layers.get(k) or {}).get("count", 0) > 0 for k in ("chong", "wen", "bao")),
+      f"{status} {body.get('code')} {body.get('message')}")
+print("   candidate:", data.get("candidate"), "pool:", data.get("candidatePool"))
+
+print("\n=== 专业级 2026 数据状态 ===")
+cur.execute("SELECT COUNT(*) FROM major_admission_score WHERE province='广东' AND exam_year=2026")
+major_count = cur.fetchone()[0]
+print("  major_admission_score 2026 行数:", major_count)
+check("专业级 2026 数据尚缺（官方只公布到专业组投档线）", major_count == 0, major_count)
+
+cur.close()
+conn.close()
+print("\n" + ("全部通过" if not fails else "失败项: " + ", ".join(fails)))

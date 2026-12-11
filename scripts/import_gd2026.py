@@ -1,0 +1,258 @@
+# -*- coding: utf-8 -*-
+"""导入广东省 2026 年普通类（物理/历史）数据。
+
+数据来源（广东省教育考试院官方 PDF）：
+- 2026 一分一段：https://eea.gd.gov.cn/gkmlpt/content/4/4916/mpost_4916165.html
+- 2026 本科批投档：https://eea.gd.gov.cn/gkmlpt/content/4/4926/post_4926622.html
+- 2026 控制线：https://eea.gd.gov.cn/ptgk/content/post_4915151.html
+
+导入内容：
+1. score_ranking：2026 广东物理/历史 本科批+专科批 一分一段（含控制线）
+2. school_admission_score：2026 广东物理/历史 本科批 院校专业组投档线（官方投档表）
+注意：官方本科批投档表为“院校专业组”粒度，不含每个专业，因此无法直接补
+major_admission_score 的专业级录取分；推荐系统中的 2026 目标年仍使用 2023-2025
+的专业录取数据做历史基准。
+
+依赖：pymysql、pdfplumber
+用法：
+  python scripts/import_gd2026.py --dry-run
+  python scripts/import_gd2026.py --apply
+"""
+import argparse
+import io
+import os
+import re
+import sys
+import urllib.request
+
+import pdfplumber
+import pymysql
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TMP_DIR = os.path.join(BASE_DIR, ".workbuddy", "tmp", "gd2026")
+OFFICIAL = {
+    "physics_segments": "https://eea.gd.gov.cn/attachment/0/618/618126/4916165.pdf",
+    "history_segments": "https://eea.gd.gov.cn/attachment/0/618/618107/4916165.pdf",
+    "physics_toudang": "https://eea.gd.gov.cn/attachment/0/620/620025/4926622.pdf",
+    "history_toudang": "https://eea.gd.gov.cn/attachment/0/620/620024/4926622.pdf",
+}
+SPECIAL_SUFFIXES = {
+    "中外合作办学", "高校专项计划", "联合培养", "地方专项", "国际班",
+    "校企联合培养", "学分互认", "协同培养", "本科预科班", "内地香港合作办学",
+    "中美121双学位", "中外高水平大学生交流计划", "闽台联合培养", "少数民族班",
+    "内地澳门合作办学", "内地澳门联合培养", "内地香港办学", "粤台联合培养",
+}
+CATEGORY_CONTROL = {
+    "物理类": {"本科批": 425, "专科批": 200},
+    "历史类": {"本科批": 440, "专科批": 200},
+}
+
+
+def env_password():
+    password = os.environ.get("MYSQL_PASSWORD")
+    if password:
+        return password
+    env_file = os.path.join(BASE_DIR, "fyp-server", ".env")
+    for line in io.open(env_file, encoding="utf-8-sig"):
+        line = line.strip()
+        if line.startswith("MYSQL_PASSWORD="):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    raise SystemExit("未找到 MYSQL_PASSWORD")
+
+
+def ensure_pdf(name):
+    os.makedirs(TMP_DIR, exist_ok=True)
+    path = os.path.join(TMP_DIR, name + ".pdf")
+    if not os.path.exists(path):
+        print("下载", OFFICIAL[name])
+        urllib.request.urlretrieve(OFFICIAL[name], path)
+    return path
+
+
+def parse_segments(name, max_score):
+    """返回 {score: (本科人数, 本科累计, 专科人数, 专科累计)}。"""
+    known = {}
+    path = ensure_pdf(name)
+    with pdfplumber.open(path) as pdf:
+        for page in pdf.pages:
+            for table in page.extract_tables():
+                for row in table:
+                    if not row or len(row) != 5:
+                        continue
+                    nums = [re.sub(r"\D", "", cell or "") for cell in row]
+                    if not all(nums) or not nums[0].isdigit():
+                        continue
+                    m = re.match(r"(\d{1,3})", (row[0] or "").replace("\n", ""))
+                    if not m:
+                        continue
+                    score = int(m.group(1))
+                    known[score] = (int(nums[1]), int(nums[2]), int(nums[3]), int(nums[4]))
+    missing = [s for s in range(max_score, 99, -1) if s not in known]
+    # PDF 水印会导致个别行表格识别失败；用相邻已知累计人数补齐（这些行都是单行缺失）
+    for score in missing:
+        higher = [s for s in known if s > score]
+        lower = [s for s in known if s < score]
+        if not higher or not lower:
+            raise RuntimeError(f"{name} 缺少边界分数 {score}")
+        previous = min(higher)
+        following = max(lower)
+        pb, pc, pz, pzc = known[previous]
+        nb, nc, nz, nzc = known[following]
+        bcum = nc - nb
+        bseg = bcum - pc
+        zcum = nzc - nz
+        zseg = zcum - pzc
+        if bseg < 0 or zseg < 0:
+            raise RuntimeError(f"{name} 补齐失败 score={score}")
+        known[score] = (bseg, bcum, zseg, zcum)
+    rows = sorted(known.items(), key=lambda item: -item[0])
+    if len(rows) != max_score - 99:
+        raise RuntimeError(f"{name} 分数行数异常 {len(rows)}")
+    return rows
+
+
+def parse_toudang(name):
+    path = ensure_pdf(name)
+    result = []
+    with pdfplumber.open(path) as pdf:
+        for page in pdf.pages:
+            for table in page.extract_tables():
+                for row in table:
+                    if not row or len(row) != 7:
+                        continue
+                    cells = [str(cell or "").strip() for cell in row]
+                    if not cells[0].isdigit() or not cells[2].isdigit():
+                        continue
+                    result.append(cells)
+    return result
+
+
+def split_school(raw):
+    """拆出普通校名与特殊招生类型；保留“中国地质大学(北京)”这类合法括号校名。"""
+    m = re.match(r"^(.*?)[（(]([^（）()]+)[）)]\s*$", raw)
+    if m and m.group(2).strip() in SPECIAL_SUFFIXES:
+        return m.group(1).strip(), m.group(2).strip()
+    return raw, "普通类"
+
+
+def load_university_map(cur):
+    cur.execute("SELECT school_name, province, ownership, is_985, is_211 FROM university")
+    result = {}
+    for name, province, ownership, is985, is211 in cur.fetchall():
+        result[name] = (province, ownership, int(is985 or 0), int(is211 or 0))
+    return result
+
+
+def build_score_rows(rows, category):
+    result = []
+    for batch, seg_index, cum_index in (("本科批", 0, 1), ("专科批", 2, 3)):
+        previous_cum = 0
+        for score, values in rows:
+            segment = values[seg_index]
+            cumulative = values[cum_index]
+            start = previous_cum + 1
+            rank_range = f"{start}-{cumulative}"
+            result.append((2026, category, batch, CATEGORY_CONTROL[category][batch],
+                           str(score), score, segment, cumulative, rank_range, None, "广东"))
+            previous_cum = cumulative
+    return result
+
+
+def num(text):
+    digits = re.sub(r"\D", "", text or "")
+    return int(digits) if digits else 0
+
+
+def build_school_rows(rows, category, university_map):
+    result = []
+    for cells in rows:
+        code, raw_name, group, plan_count, enroll_count, min_score, min_rank = cells
+        if not num(min_score) or not num(min_rank) or not num(enroll_count):
+            continue
+        school_name, enroll_type = split_school(raw_name)
+        full_info = university_map.get(school_name) or university_map.get(raw_name)
+        if full_info is None:
+            # 校区/合作办学等：去掉括号后缀后再查找
+            base = re.sub(r"[（(].*$", "", school_name).strip()
+            full_info = university_map.get(base)
+        province, ownership, is985, is211 = full_info if full_info else ("未知", None, 0, 0)
+        result.append((
+            2026, school_name, num(code), category, "本科批", enroll_type,
+            f"（{num(group):03d}）", None, num(enroll_count), num(min_score), num(min_rank),
+            num(min_score) - CATEGORY_CONTROL[category]["本科批"],
+            province, ownership, is985, is211, "广东"
+        ))
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apply", action="store_true", help="实际写入数据库（默认 dry-run）")
+    args = parser.parse_args()
+
+    conn = pymysql.connect(host=os.environ.get("MYSQL_HOST", "127.0.0.1"),
+                           port=int(os.environ.get("MYSQL_PORT", "3306")),
+                           user=os.environ.get("MYSQL_USER", "root"),
+                           password=env_password(),
+                           database=os.environ.get("MYSQL_DB", "gaokao"),
+                           charset="utf8mb4", autocommit=False)
+    cur = conn.cursor()
+    university_map = load_university_map(cur)
+
+    score_rows = []
+    school_rows = []
+    summary = []
+    for category, seg_name, max_score, toudang_name in (
+            ("物理类", "physics_segments", 699, "physics_toudang"),
+            ("历史类", "history_segments", 669, "history_toudang")):
+        segments = parse_segments(seg_name, max_score)
+        toudang = parse_toudang(toudang_name)
+        score_rows.extend(build_score_rows(segments, category))
+        school_rows.extend(build_school_rows(toudang, category, university_map))
+        summary.append((category, len(segments), len(toudang)))
+
+    print("解析结果：")
+    for category, scores, admissions in summary:
+        print(f"  {category}: 一分一段 {scores} 个分数段；本科批投档 {admissions} 个院校专业组")
+    print(f"待写入 score_ranking: {len(score_rows)} 行")
+    print(f"待写入 school_admission_score: {len(school_rows)} 行")
+
+    if not args.apply:
+        print("\n[dry-run] 未写入数据库。确认无误后执行 --apply")
+        conn.close()
+        return
+
+    cur.execute("DELETE FROM score_ranking WHERE province=%s AND exam_year=%s AND category IN (%s,%s)",
+                ("广东", 2026, "物理类", "历史类"))
+    cur.execute("DELETE FROM school_admission_score WHERE province=%s AND exam_year=%s AND category IN (%s,%s)",
+                ("广东", 2026, "物理类", "历史类"))
+
+    cur.executemany("""INSERT INTO score_ranking
+        (exam_year, category, batch, control_line, score, score_value, segment_count,
+         cumulative_count, rank_range, historical_score, province)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", score_rows)
+    cur.executemany("""INSERT INTO school_admission_score
+        (exam_year, school_name, school_code, category, batch, enroll_type, major_group,
+         subject_requirement, enroll_count, min_score, min_rank, batch_line_diff,
+         school_province, school_nature, is_985, is_211, province)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", school_rows)
+    conn.commit()
+
+    cur.execute("SELECT COUNT(*) FROM score_ranking WHERE province=%s AND exam_year=%s", ("广东", 2026))
+    score_count = cur.fetchone()[0]
+    cur.execute("SELECT COUNT(*) FROM school_admission_score WHERE province=%s AND exam_year=%s", ("广东", 2026))
+    school_count = cur.fetchone()[0]
+    cur.execute("""SELECT category, batch, control_line, COUNT(*), MAX(cumulative_count)
+                   FROM score_ranking WHERE province=%s AND exam_year=%s GROUP BY category,batch,control_line""",
+                ("广东", 2026))
+    print("写入完成：score_ranking", score_count, "行；school_admission_score", school_count, "行")
+    for row in cur.fetchall():
+        print("  ", row)
+    cur.close()
+    conn.close()
+
+
+if __name__ == "__main__":
+    main()
