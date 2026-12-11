@@ -100,7 +100,7 @@ if st:
 
 r = call("GET", "/api/data/admin/trend" + q(province="广东", category="物理类"), admin_token)
 trend = r["data"] if r.get("code") == 0 else None
-check("录取趋势数据", trend is not None and len(trend["years"]) == 4,
+check("录取趋势数据", trend is not None and len(trend["years"]) >= 4,
       r.get("message") or f"{len(trend['years'])} 个年份, 最新={trend.get('latestYear')}")
 if trend:
     for y in trend["years"]:

@@ -85,9 +85,12 @@ check("北大物理投档线解析正确", pg is not None and pg[0] == 690 and p
 print("\n=== 2026 一分一段换算/控制线接口 ===")
 status, body = call("GET", "/api/data/ranking/score-to-rank?province=%E5%B9%BF%E4%B8%9C"
                             "&examYear=2026&category=%E7%89%A9%E7%90%86%E7%B1%BB&score=600")
+rank_data = body.get("data") or {}
 check("2026 分数→位次可查", status == 200 and body.get("code") == 0
-      and (body.get("data") or {}).get("scoreValue") == 600,
+      and rank_data.get("scoreValue") == 600,
       f"{status} {body.get('code')}")
+check("2026 本科分数→位次返回本科批/425", rank_data.get("batch") == "本科批"
+      and rank_data.get("controlLine") == 425, rank_data)
 status, body = call("GET", "/api/data/ranking/control-lines?province=%E5%B9%BF%E4%B8%9C"
                             "&examYear=2026&category=%E7%89%A9%E7%90%86%E7%B1%BB")
 lines = (body.get("data") or []) if body.get("code") == 0 else []
@@ -107,11 +110,18 @@ check("游客可用 2026 推荐", status == 200 and body.get("code") == 0
       f"{status} {body.get('code')} {body.get('message')}")
 print("   candidate:", data.get("candidate"), "pool:", data.get("candidatePool"))
 
+cur.execute("""SELECT COUNT(*), SUM(school_province='未知'), SUM(school_name LIKE '%\\n%')
+               FROM school_admission_score WHERE exam_year=2026 AND province='广东'""")
+school_total, school_unknown, dirty_names = cur.fetchone()
+print(f"  2026 院校投档：{school_total} 行，省份未知 {school_unknown}，校名含换行 {dirty_names}")
+check("2026 投档院校省份/水印校名已清洗", school_unknown == 0 and dirty_names == 0,
+      f"unknown={school_unknown}, dirty={dirty_names}")
+
 print("\n=== 专业级 2026 数据状态 ===")
 cur.execute("SELECT COUNT(*) FROM major_admission_score WHERE province='广东' AND exam_year=2026")
 major_count = cur.fetchone()[0]
 print("  major_admission_score 2026 行数:", major_count)
-check("专业级 2026 数据尚缺（官方只公布到专业组投档线）", major_count == 0, major_count)
+check("已补深圳大学公开的 2026 专业级数据", major_count >= 145, major_count)
 
 cur.close()
 conn.close()

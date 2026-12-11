@@ -129,12 +129,23 @@ def parse_toudang(name):
     return result
 
 
+def clean_school_name(raw):
+    """PDF 水印会在个别校名前插入“教/省/东”等单字和换行，清理掉。"""
+    raw = (raw or "").strip()
+    parts = [p.strip() for p in raw.splitlines() if p.strip()]
+    if len(parts) > 1 and len(parts[-1]) > 1 and all(
+            set(p) <= set("广东省教育考试院") for p in parts[:-1]):
+        return parts[-1]
+    return "".join(parts)
+
+
 def split_school(raw):
     """拆出普通校名与特殊招生类型；保留“中国地质大学(北京)”这类合法括号校名。"""
-    m = re.match(r"^(.*?)[（(]([^（）()]+)[）)]\s*$", raw)
+    cleaned = clean_school_name(raw)
+    m = re.match(r"^(.*?)[（(]([^（）()]+)[）)]\s*$", cleaned)
     if m and m.group(2).strip() in SPECIAL_SUFFIXES:
         return m.group(1).strip(), m.group(2).strip()
-    return raw, "普通类"
+    return cleaned, "普通类"
 
 
 def load_university_map(cur):

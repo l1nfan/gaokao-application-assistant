@@ -128,7 +128,14 @@ public interface ScoreRankingMapper extends BaseMapper<ScoreRanking> {
             + "SELECT " + RANKING_COLUMNS + "FROM score_ranking "
             + "WHERE province = #{province} AND exam_year = #{examYear} AND category = #{category} "
             + "  AND score_value IS NOT NULL AND score_value &lt;= #{score} "
-            + "ORDER BY score_value DESC LIMIT 1"
+            + "ORDER BY "
+            + "  CASE "
+            + "    WHEN batch = '本科批' AND control_line IS NOT NULL AND control_line &lt;= #{score} THEN 0 "
+            + "    WHEN batch = '专科批' AND control_line IS NOT NULL AND control_line &lt;= #{score} THEN 1 "
+            + "    WHEN batch = '专科批' THEN 2 "
+            + "    ELSE 3 "
+            + "  END, "
+            + "  score_value DESC LIMIT 1"
             + "</script>")
     Map<String, Object> selectScoreToRank(@Param("province") String province,
                                           @Param("examYear") Integer examYear,
