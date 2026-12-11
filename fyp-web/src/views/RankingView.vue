@@ -78,7 +78,7 @@
     <el-card>
       <template #header>
         <div class="table-header">
-          <span>一分一段表</span>
+          <span>一分一段表 <span class="sub">{{ query.province }} {{ query.examYear }} {{ query.category }}</span></span>
           <el-tag size="small" type="info" effect="plain">共 {{ total }} 个分数段</el-tag>
         </div>
       </template>
@@ -92,7 +92,7 @@
         <el-table-column label="本段人数" width="100">
           <template #default="{ row }">{{ display(row.segmentCount) }}</template>
         </el-table-column>
-        <el-table-column label="累计人数（最低位次）" width="170">
+        <el-table-column label="累计人数（最低位次）" width="180">
           <template #default="{ row }">{{ display(row.cumulativeCount) }}</template>
         </el-table-column>
         <el-table-column label="批次" width="110">
@@ -101,8 +101,16 @@
         <el-table-column label="批次线" width="90">
           <template #default="{ row }">{{ display(row.controlLine) }}</template>
         </el-table-column>
-        <el-table-column label="历史同位次考生得分" min-width="240" show-overflow-tooltip>
-          <template #default="{ row }">{{ display(row.historicalScore, '暂无') }}</template>
+        <el-table-column label="往年同位次分数" min-width="280">
+          <template #default="{ row }">
+            <div v-if="historicalScores(row.historicalScore).length" class="historical-list">
+              <span v-for="h in historicalScores(row.historicalScore)" :key="h.year" class="historical-item">
+                <span class="historical-year">{{ h.year }}</span>
+                <b>{{ h.score }}</b><span class="historical-unit">分</span>
+              </span>
+            </div>
+            <span v-else class="muted">暂无</span>
+          </template>
         </el-table-column>
       </el-table>
       <div class="pager">
@@ -135,11 +143,22 @@ const loading = ref(false)
 const scoreQuery = reactive({ score: 600, result: null, loading: false })
 const rankQuery = reactive({ rank: 10000, result: null, loading: false })
 
+let tableSeq = 0
+let controlSeq = 0
+let scoreSeq = 0
+let rankSeq = 0
+
 async function loadOptions() {
+  const requestProvince = query.province
+  const requestYear = query.examYear
   const data = await getRankingOptions({
-    province: query.province || undefined,
-    examYear: query.examYear || undefined
+    province: requestProvince || undefined,
+    examYear: requestYear || undefined
   })
+  // 快速切换省份/年份时，旧响应不能覆盖新请求
+  if (requestProvince !== query.province || requestYear !== query.examYear) {
+    return
+  }
   Object.assign(options, {
     provinces: data.provinces || [],
     years: data.years || [],
@@ -152,23 +171,38 @@ async function loadOptions() {
 }
 
 async function loadControlLines() {
+  const seq = ++controlSeq
+  const request = { ...query }
+  controlLines.value = []
   try {
-    const data = await getControlLines({ ...query })
-    controlLines.value = data || []
+    const data = await getControlLines(request)
+    if (seq === controlSeq) {
+      controlLines.value = data || []
+    }
   } catch (e) {
-    controlLines.value = []
+    if (seq === controlSeq) {
+      controlLines.value = []
+    }
   }
 }
 
 async function loadTable() {
   if (!query.province || !query.examYear || !query.category) return
+  const seq = ++tableSeq
+  const request = { ...query, page: page.value, size: size.value }
   loading.value = true
+  // 先清空旧科类数据，避免切换科类后旧表格内容继续显示
+  records.value = []
+  total.value = 0
   try {
-    const data = await getRankingPage({ ...query, page: page.value, size: size.value })
+    const data = await getRankingPage(request)
+    if (seq !== tableSeq) return
     records.value = data.records || []
     total.value = data.total || 0
   } finally {
-    loading.value = false
+    if (seq === tableSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -181,7 +215,19 @@ function controlLineLabel(item) {
 
 async function refreshAll() {
   page.value = 1
-  await Promise.all([loadOptions(), loadControlLines(), loadTable()])
+  scoreQuery.result = null
+  rankQuery.result = null
+  // 先刷新科类选项，再按最新省份/年份/科类查表和换算，避免旧科类请求串数据
+  await loadOptions()
+  await Promise.all([loadControlLines(), loadTable()])
+  const tasks = []
+  if (scoreQuery.score !== null && scoreQuery.score !== undefined) {
+    tasks.push(doScoreToRank())
+  }
+  if (rankQuery.rank !== null && rankQuery.rank !== undefined) {
+    tasks.push(doRankToScore())
+  }
+  await Promise.all(tasks)
 }
 
 function onScopeChange() {
@@ -198,13 +244,23 @@ async function doScoreToRank() {
     ElMessage.warning('请输入分数')
     return
   }
+  const seq = ++scoreSeq
+  const request = { ...query, score: scoreQuery.score }
   scoreQuery.loading = true
+  scoreQuery.result = null
   try {
-    scoreQuery.result = await getScoreToRank({ ...query, score: scoreQuery.score })
+    const data = await getScoreToRank(request)
+    if (seq === scoreSeq) {
+      scoreQuery.result = data
+    }
   } catch (e) {
-    scoreQuery.result = null
+    if (seq === scoreSeq) {
+      scoreQuery.result = null
+    }
   } finally {
-    scoreQuery.loading = false
+    if (seq === scoreSeq) {
+      scoreQuery.loading = false
+    }
   }
 }
 
@@ -213,21 +269,41 @@ async function doRankToScore() {
     ElMessage.warning('请输入位次')
     return
   }
+  const seq = ++rankSeq
+  const request = { ...query, rank: rankQuery.rank }
   rankQuery.loading = true
+  rankQuery.result = null
   try {
-    rankQuery.result = await getRankToScore({ ...query, rank: rankQuery.rank })
+    const data = await getRankToScore(request)
+    if (seq === rankSeq) {
+      rankQuery.result = data
+    }
   } catch (e) {
-    rankQuery.result = null
+    if (seq === rankSeq) {
+      rankQuery.result = null
+    }
   } finally {
-    rankQuery.loading = false
+    if (seq === rankSeq) {
+      rankQuery.loading = false
+    }
   }
 }
 
+/** 把“585分(2024) 587分(2023)”解析成结构化年份分数，便于分行/标签展示。 */
+function historicalScores(value) {
+  if (!value) return []
+  const result = []
+  const pattern = /(\d{2,3})\s*分\s*\((\d{4})\)/g
+  let match
+  const text = String(value)
+  while ((match = pattern.exec(text)) !== null) {
+    result.push({ score: match[1], year: match[2] })
+  }
+  return result
+}
+
 onMounted(async () => {
-  await loadOptions()
-  await Promise.all([loadControlLines(), loadTable()])
-  // 默认带出示例换算结果，便于直接查看
-  await Promise.all([doScoreToRank(), doRankToScore()])
+  await refreshAll()
 })
 </script>
 
@@ -263,6 +339,9 @@ onMounted(async () => {
   margin-bottom: 16px;
   min-height: 250px;
 }
+.convert-card :deep(.el-card__body) {
+  min-height: 190px;
+}
 .convert-row {
   display: flex;
   align-items: center;
@@ -275,6 +354,39 @@ onMounted(async () => {
 }
 .result {
   margin-top: 8px;
+  min-height: 150px;
+}
+.result :deep(table) {
+  width: 100%;
+  table-layout: fixed;
+}
+.historical-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.historical-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #f4f8ff;
+  color: #409eff;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.historical-year {
+  color: #909399;
+  font-size: 11px;
+}
+.historical-unit {
+  color: #909399;
+}
+.muted {
+  color: #c0c4cc;
 }
 .table-header {
   display: flex;

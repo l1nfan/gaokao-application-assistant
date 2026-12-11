@@ -62,10 +62,12 @@
               </el-select>
             </el-form-item>
             <el-form-item label="分数">
-              <el-input-number v-model="planForm.score" :min="0" :max="750" :disabled="isConfirmed" style="width: 100%" />
+              <el-input-number v-model="planForm.score" :min="0" :max="750" :disabled="isConfirmed"
+                               style="width: 100%" @change="onPlanScoreChange" />
             </el-form-item>
             <el-form-item label="位次">
-              <el-input-number v-model="planForm.rankNo" :min="1" :disabled="isConfirmed" style="width: 100%" />
+              <el-input-number v-model="planForm.rankNo" :min="1" :disabled="isConfirmed"
+                               style="width: 100%" @change="onPlanRankChange" />
             </el-form-item>
             <el-form-item label="备注">
               <el-input v-model="planForm.remark" :disabled="isConfirmed" />
@@ -164,10 +166,16 @@
           <el-input v-model="itemForm.majorGroup" placeholder="如：（201）" />
         </el-form-item>
         <el-form-item label="批次">
-          <el-input v-model="itemForm.batch" placeholder="如：本科批" />
+          <el-select v-model="itemForm.batch" filterable clearable allow-create default-first-option
+                     placeholder="请选择或输入批次" style="width: 100%">
+            <el-option v-for="b in batchOptions" :key="b" :label="b" :value="b" />
+          </el-select>
         </el-form-item>
         <el-form-item label="选科要求">
-          <el-input v-model="itemForm.subjectRequirement" placeholder="如：首选物理，再选化学" />
+          <el-select v-model="itemForm.subjectRequirement" filterable clearable allow-create default-first-option
+                     placeholder="请选择或输入选科要求" style="width: 100%">
+            <el-option v-for="s in subjectOptions" :key="s" :label="s" :value="s" />
+          </el-select>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="itemForm.remark" />
@@ -191,7 +199,7 @@ import {
   addPlanItem, createPlan, deletePlan, deletePlanItem, getPlan, listPlans,
   recomputePlan, sortPlanItems, submitPlan, updatePlan, updatePlanItem
 } from '../api/recommend'
-import { getMajorPage, getUniversityPage } from '../api/data'
+import { getMajorPage, getUniversityPage, getScoreFilters, getMajorFilters, getScoreToRank, getRankToScore } from '../api/data'
 import { useLoginGate } from '../composables/useLoginGate'
 
 const auth = useAuthStore()
@@ -220,7 +228,10 @@ const schoolOptions = ref([])
 const majorOptions = ref([])
 const schoolLoading = ref(false)
 const majorLoading = ref(false)
+const batchOptions = ref([])
+const subjectOptions = ref([])
 const dragIndex = ref(-1)
+let planInputSource = 'score'
 
 const items = computed(() => detail.value.items || [])
 const gradient = computed(() => detail.value.gradient || { total: 0, chong: 0, wen: 0, bao: 0, unknown: 0, riskLevel: '—', tips: [] })
@@ -270,6 +281,7 @@ async function loadDetail() {
     rankNo: data.rankNo ?? null,
     remark: data.remark || ''
   })
+  planInputSource = 'score'
 }
 
 function onNewPlan() {
@@ -291,10 +303,11 @@ async function savePlan() {
   }
   saving.value = true
   try {
+    await syncPlanScoreRank()
     const payload = { ...planForm }
     if (currentPlanId.value) {
       await updatePlan(currentPlanId.value, payload)
-      ElMessage.success('方案已保存')
+      ElMessage.success('方案已保存，志愿概率已按新的分数/位次重新评估')
       await loadDetail()
     } else {
       const created = await createPlan(payload)
@@ -306,6 +319,98 @@ async function savePlan() {
     await loadPlans()
   } finally {
     saving.value = false
+  }
+}
+
+/** 分数/位次联动：用户改分数则换算位次，改位次则反推分数。 */
+async function syncPlanScoreRank() {
+  if (!planForm.province || !planForm.category) {
+    return
+  }
+  try {
+    if (planInputSource === 'rank' && planForm.rankNo != null) {
+      const data = await getRankToScore({
+        province: planForm.province,
+        examYear: planForm.examYear,
+        category: planForm.category,
+        rank: planForm.rankNo
+      })
+      if (data?.scoreValue != null) {
+        planForm.score = Number(data.scoreValue)
+      }
+    } else if (planForm.score != null) {
+      const data = await getScoreToRank({
+        province: planForm.province,
+        examYear: planForm.examYear,
+        category: planForm.category,
+        score: planForm.score
+      })
+      if (data?.cumulativeCount != null) {
+        planForm.rankNo = Number(data.cumulativeCount)
+      }
+    }
+  } catch (e) {
+    // 一分一段缺失时保留原输入，后端保存时会再次尝试校正
+  }
+}
+
+async function onPlanScoreChange() {
+  planInputSource = 'score'
+  await syncPlanScoreRank()
+}
+
+async function onPlanRankChange() {
+  planInputSource = 'rank'
+  await syncPlanScoreRank()
+}
+
+/** 添加/编辑志愿前先把方案分数、位次等上下文保存，避免用旧方案分数评估新志愿。 */
+async function persistPlanContextIfChanged() {
+  if (!currentPlanId.value) {
+    return
+  }
+  const current = detail.value || {}
+  const changed = ['province', 'examYear', 'category', 'score', 'rankNo'].some((key) => {
+    const formValue = planForm[key] ?? null
+    const savedValue = current[key] ?? null
+    return String(formValue) !== String(savedValue)
+  })
+  if (!changed) {
+    return
+  }
+  await syncPlanScoreRank()
+  const data = await updatePlan(currentPlanId.value, { ...planForm })
+  detail.value = data
+  await loadPlans()
+}
+
+function itemFilterYear() {
+  return planForm.examYear === 2026 ? 2025 : planForm.examYear
+}
+
+function filterItemSubjects(list) {
+  const category = planForm.category || ''
+  if (category.includes('物理')) {
+    return list.filter((s) => s.startsWith('首选物理'))
+  }
+  if (category.includes('历史')) {
+    return list.filter((s) => s.startsWith('首选历史'))
+  }
+  return list
+}
+
+async function loadItemFilterOptions() {
+  try {
+    const [scoreData, majorData] = await Promise.all([
+      getScoreFilters({ province: planForm.province || undefined, examYear: itemFilterYear() || undefined }),
+      getMajorFilters({ province: planForm.province || undefined, examYear: itemFilterYear() || undefined })
+    ])
+    batchOptions.value = [...new Set((scoreData.batches || []).map((o) => o.value))]
+    subjectOptions.value = filterItemSubjects(
+      [...new Set((majorData.subjectRequirements || []).map((o) => o.value))]
+    )
+  } catch (e) {
+    // 下拉加载失败时保留已输入值，用户仍可手动填写
   }
 }
 
@@ -353,7 +458,7 @@ async function recompute() {
   await loadPlans()
 }
 
-function openItemDialog(item) {
+async function openItemDialog(item) {
   if (!auth.isLoggedIn) {
     ensureLogin('登录后才能添加或编辑志愿')
     return
@@ -369,6 +474,7 @@ function openItemDialog(item) {
   })
   schoolOptions.value = item?.schoolName ? [item.schoolName] : []
   majorOptions.value = item?.majorName ? [item.majorName] : []
+  await loadItemFilterOptions()
   dialogVisible.value = true
 }
 
@@ -411,6 +517,7 @@ async function saveItem() {
   }
   savingItem.value = true
   try {
+    await persistPlanContextIfChanged()
     const payload = { ...itemForm }
     let data
     if (editingItemId.value) {
