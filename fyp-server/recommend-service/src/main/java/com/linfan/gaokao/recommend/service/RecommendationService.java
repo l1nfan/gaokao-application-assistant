@@ -110,9 +110,12 @@ public class RecommendationService {
         int fromYear = examYear - 3;
         int toYear = examYear - 1;
         Map<Integer, Map<String, Map<String, Object>>> historyByYear = new LinkedHashMap<>();
+        String aggregateStrategy = settings.aggregateStrategy();
         for (int year = fromYear; year <= toYear; year++) {
             Map<String, Map<String, Object>> rowsByKey = new HashMap<>();
-            for (Map<String, Object> row : loadYearTargets(province, historyCategories, year)) {
+            List<Map<String, Object>> aggregated = loadYearTargets(
+                    province, historyCategories, year, aggregateStrategy);
+            for (Map<String, Object> row : aggregated) {
                 Object rowCategory = row.get("category");
                 if (rowCategory != null && !category.equals(String.valueOf(rowCategory))) {
                     mappedHistory = true;
@@ -490,16 +493,18 @@ public class RecommendationService {
         return true;
     }
 
-    private List<Map<String, Object>> loadYearTargets(String province, List<String> categories, int year) {
+    private List<Map<String, Object>> loadYearTargets(String province, List<String> categories,
+                                                     int year, String strategy) {
         String categoryKey = String.join(",", categories);
-        String cacheKey = province + "|" + categoryKey + "|" + year;
+        String cacheKey = province + "|" + categoryKey + "|" + year + "|" + strategy;
         CachedRows cached = yearCache.get(cacheKey);
         long now = System.currentTimeMillis();
         long ttl = modelConfigService.settings().cacheTtlMs();
         if (cached != null && now - cached.timestamp() < ttl) {
             return cached.rows();
         }
-        List<Map<String, Object>> rows = dataMapper.selectYearTargets(province, categories, year);
+        List<Map<String, Object>> rows = TargetAggregator.aggregateYearRows(
+                dataMapper.selectYearTargets(province, categories, year), strategy);
         if (yearCache.size() > MAX_CACHE_ENTRIES) {
             yearCache.clear();
         }

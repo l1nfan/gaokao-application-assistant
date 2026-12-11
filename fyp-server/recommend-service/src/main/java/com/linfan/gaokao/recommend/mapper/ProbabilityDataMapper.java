@@ -21,13 +21,22 @@ public interface ProbabilityDataMapper {
 
     /**
      * 分数 -> 位次：取 score_value <= 分数 的最高分数段。
+     * 同一分数在本科批/专科批各有一行时，优先选考生分数已达到控制线的批次，
+     * 避免 2026 本科分数返回“专科批 / 控制线 200”的错误元数据。
      */
     @Select("SELECT cumulative_count AS rankNo, score, score_value AS scoreValue, "
             + "       rank_range AS rankRange, batch, control_line AS controlLine "
             + "FROM score_ranking "
             + "WHERE province = #{province} AND exam_year = #{examYear} AND category = #{category} "
             + "  AND score_value IS NOT NULL AND score_value <= #{score} "
-            + "ORDER BY score_value DESC LIMIT 1")
+            + "ORDER BY "
+            + "  CASE "
+            + "    WHEN batch = '本科批' AND control_line IS NOT NULL AND control_line <= #{score} THEN 0 "
+            + "    WHEN batch = '专科批' AND control_line IS NOT NULL AND control_line <= #{score} THEN 1 "
+            + "    WHEN batch = '专科批' THEN 2 "
+            + "    ELSE 3 "
+            + "  END, "
+            + "  score_value DESC LIMIT 1")
     Map<String, Object> selectScoreToRank(@Param("province") String province,
                                           @Param("examYear") Integer examYear,
                                           @Param("category") String category,
@@ -92,19 +101,18 @@ public interface ProbabilityDataMapper {
                                                  @Param("toYear") Integer toYear);
 
     /**
-     * 单个院校专业的历史录取门槛（每年一条，取最容易录取的一条）。
+     * 单个院校专业的历史录取门槛原始行（每年可能多条，由 TargetAggregator 按策略聚合）。
      */
     @Select("<script>"
-            + "SELECT examYear, category, batch, minScore, minRank FROM ("
-            + "  SELECT exam_year AS examYear, category, batch, min_score AS minScore, min_rank AS minRank, "
-            + "         ROW_NUMBER() OVER (PARTITION BY exam_year ORDER BY min_rank DESC, min_score ASC) rn "
-            + "  FROM major_admission_score "
-            + "  WHERE province = #{province} "
-            + "    AND category IN <foreach collection='categories' item='cat' open='(' separator=',' close=')'>#{cat}</foreach> "
-            + "    AND school_name = #{schoolName} AND major_name = #{majorName} "
-            + "    AND exam_year BETWEEN #{fromYear} AND #{toYear} "
-            + "    AND min_rank IS NOT NULL AND min_score IS NOT NULL"
-            + ") t WHERE rn = 1 ORDER BY examYear"
+            + "SELECT exam_year AS examYear, category, batch, min_score AS minScore, min_rank AS minRank, "
+            + "       major_group AS majorGroup, major_note AS majorNote "
+            + "FROM major_admission_score "
+            + "WHERE province = #{province} "
+            + "  AND category IN <foreach collection='categories' item='cat' open='(' separator=',' close=')'>#{cat}</foreach> "
+            + "  AND school_name = #{schoolName} AND major_name = #{majorName} "
+            + "  AND exam_year BETWEEN #{fromYear} AND #{toYear} "
+            + "  AND min_rank IS NOT NULL AND min_score IS NOT NULL "
+            + "ORDER BY exam_year"
             + "</script>")
     List<Map<String, Object>> selectTargetHistory(@Param("province") String province,
                                                   @Param("categories") List<String> categories,
@@ -144,41 +152,35 @@ public interface ProbabilityDataMapper {
                      @Param("categories") List<String> categories);
 
     /**
-     * 某年份全部院校专业的录取门槛（回测用，每个院校专业取最容易录取的一条）。
+     * 某年份全部院校专业的录取门槛原始行（回测用，由 TargetAggregator 聚合）。
      */
     @Select("<script>"
-            + "SELECT schoolName, majorName, examYear, batch, minScore, minRank FROM ("
-            + "  SELECT school_name AS schoolName, major_name AS majorName, exam_year AS examYear, batch, "
-            + "         min_score AS minScore, min_rank AS minRank, "
-            + "         ROW_NUMBER() OVER (PARTITION BY school_name, major_name ORDER BY min_rank DESC, min_score ASC) rn "
-            + "  FROM major_admission_score "
-            + "  WHERE province = #{province} "
-            + "    AND category IN <foreach collection='categories' item='cat' open='(' separator=',' close=')'>#{cat}</foreach> "
-            + "    AND exam_year = #{examYear} "
-            + "    AND min_rank IS NOT NULL AND min_score IS NOT NULL"
-            + ") t WHERE rn = 1"
+            + "SELECT school_name AS schoolName, major_name AS majorName, exam_year AS examYear, batch, "
+            + "       min_score AS minScore, min_rank AS minRank, major_group AS majorGroup, major_note AS majorNote "
+            + "FROM major_admission_score "
+            + "WHERE province = #{province} "
+            + "  AND category IN <foreach collection='categories' item='cat' open='(' separator=',' close=')'>#{cat}</foreach> "
+            + "  AND exam_year = #{examYear} "
+            + "  AND min_rank IS NOT NULL AND min_score IS NOT NULL"
             + "</script>")
     List<Map<String, Object>> selectYearCutoffs(@Param("province") String province,
                                                 @Param("categories") List<String> categories,
                                                 @Param("examYear") int examYear);
 
     /**
-     * 某年份全部院校专业的录取门槛（推荐用，额外带回院校地区/985/211/备注/选科要求，供偏好过滤）。
+     * 某年份全部院校专业录取门槛原始行（推荐用，额外带回院校地区/985/211/备注/选科要求，由 TargetAggregator 聚合）。
      */
     @Select("<script>"
-            + "SELECT schoolName, majorName, examYear, category, batch, minScore, minRank, schoolProvince, "
-            + "       is985, is211, majorNote, subjectRequirement FROM ("
-            + "  SELECT school_name AS schoolName, major_name AS majorName, exam_year AS examYear, "
-            + "         category, batch, min_score AS minScore, min_rank AS minRank, "
-            + "         school_province AS schoolProvince, is_985 AS is985, is_211 AS is211, "
-            + "         major_note AS majorNote, subject_requirement AS subjectRequirement, "
-            + "         ROW_NUMBER() OVER (PARTITION BY school_name, major_name ORDER BY min_rank DESC, min_score ASC) rn "
-            + "  FROM major_admission_score "
-            + "  WHERE province = #{province} "
-            + "    AND category IN <foreach collection='categories' item='cat' open='(' separator=',' close=')'>#{cat}</foreach> "
-            + "    AND exam_year = #{examYear} "
-            + "    AND min_rank IS NOT NULL AND min_score IS NOT NULL"
-            + ") t WHERE rn = 1"
+            + "SELECT school_name AS schoolName, major_name AS majorName, exam_year AS examYear, "
+            + "       category, batch, min_score AS minScore, min_rank AS minRank, "
+            + "       major_group AS majorGroup, school_province AS schoolProvince, "
+            + "       is_985 AS is985, is_211 AS is211, major_note AS majorNote, "
+            + "       subject_requirement AS subjectRequirement "
+            + "FROM major_admission_score "
+            + "WHERE province = #{province} "
+            + "  AND category IN <foreach collection='categories' item='cat' open='(' separator=',' close=')'>#{cat}</foreach> "
+            + "  AND exam_year = #{examYear} "
+            + "  AND min_rank IS NOT NULL AND min_score IS NOT NULL"
             + "</script>")
     List<Map<String, Object>> selectYearTargets(@Param("province") String province,
                                                 @Param("categories") List<String> categories,

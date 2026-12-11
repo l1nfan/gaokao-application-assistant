@@ -85,8 +85,10 @@ public class ProbabilityService {
         // 2. 近三年历史录取门槛（目标年之前 1~3 年）；改革过渡省份合并新旧科类
         int fromYear = examYear - 3;
         int toYear = examYear - 1;
-        List<String> historyCategories = CategoryMapping.withAliases(category);        List<Map<String, Object>> history = dataMapper.selectTargetHistory(
-                province, historyCategories, schoolName, majorName, fromYear, toYear);
+        List<String> historyCategories = CategoryMapping.withAliases(category);        List<Map<String, Object>> history = TargetAggregator.aggregateHistoryRows(
+                dataMapper.selectTargetHistory(province, historyCategories, schoolName, majorName,
+                        fromYear, toYear),
+                modelConfigService.settings().aggregateStrategy());
         if (history.isEmpty()) {
             result.put("available", false);
             result.put("reason", "该院校专业在 " + fromYear + "~" + toYear + " 年没有可用的录取数据，暂无法评估");

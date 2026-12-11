@@ -148,5 +148,6 @@ INSERT INTO sys_config (config_key, config_value, description) VALUES
   ('probability.threshold.wen', '0.35', '冲稳保分档：稳妥概率阈值'),
   ('recommend.limit.per.layer', '6', '智能推荐每档默认返回数量'),
   ('recommend.cache.ttl.seconds', '300', '推荐候选池缓存时间（秒）'),
+  ('model.aggregate.strategy', 'EASIEST', '院校专业录取门槛聚合策略：EASIEST/HARDEST/MEDIAN'),
   ('data.dedup.enabled', 'true', '招生计划数据是否已去重（657万->329万）'),
   ('system.notice', '本系统数据仅供志愿填报参考，请以各省考试院公布为准', '系统公告');

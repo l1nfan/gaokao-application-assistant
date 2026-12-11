@@ -39,11 +39,11 @@ public class ModelConfigService {
      */
     public record Settings(double weightRank, double weightLine,
                            double thresholdBao, double thresholdWen,
-                           int defaultLimit, long cacheTtlMs) {
+                           int defaultLimit, long cacheTtlMs, String aggregateStrategy) {
         public static Settings defaults() {
             return new Settings(ProbabilityModel.WEIGHT_RANK, ProbabilityModel.WEIGHT_LINE,
                     ProbabilityModel.THRESHOLD_BAO, ProbabilityModel.THRESHOLD_WEN,
-                    6, 5 * 60 * 1000L);
+                    6, 5 * 60 * 1000L, TargetAggregator.EASIEST);
         }
     }
 
@@ -94,7 +94,9 @@ public class ModelConfigService {
         int limit = intValue(values.get("recommend.limit.per.layer"), d.defaultLimit(), 1, 30);
         long ttlSeconds = intValue(values.get("recommend.cache.ttl.seconds"),
                 (int) (d.cacheTtlMs() / 1000), 60, 3600);
-        return new Settings(weightRank, weightLine, thresholdBao, thresholdWen, limit, ttlSeconds * 1000L);
+        String aggregateStrategy = TargetAggregator.normalize(values.get("model.aggregate.strategy"));
+        return new Settings(weightRank, weightLine, thresholdBao, thresholdWen, limit,
+                ttlSeconds * 1000L, aggregateStrategy);
     }
 
     private double positiveDouble(String raw, double fallback) {

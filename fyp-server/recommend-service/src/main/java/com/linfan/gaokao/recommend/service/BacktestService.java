@@ -53,6 +53,14 @@ public class BacktestService {
      * @param sampleSize 抽样目标数（按院校专业排序后等距抽样），默认 300
      */
     public Map<String, Object> run(String province, String category, Integer targetYear, Integer sampleSize) {
+        return run(province, category, targetYear, sampleSize, null);
+    }
+
+    /**
+     * @param strategy 聚合策略 EASIEST/HARDEST/MEDIAN；为空时读取 sys_config
+     */
+    public Map<String, Object> run(String province, String category, Integer targetYear,
+                                   Integer sampleSize, String strategy) {
         if (!StringUtils.hasText(province)) {
             throw new BizException("请选择考生省份");
         }
@@ -66,20 +74,25 @@ public class BacktestService {
         int fromYear = targetYear - 3;
         int toYear = targetYear - 1;
         ModelConfigService.Settings settings = modelConfigService.settings();
+        String aggregateStrategy = TargetAggregator.normalize(
+                strategy != null ? strategy : settings.aggregateStrategy());
         List<String> historyCategories = CategoryMapping.withAliases(category);
 
-        // 1. 加载历史门槛：key = 院校 + 专业，value = 年份 -> 记录（改革过渡省份合并新旧科类）
+        // 1. 加载历史门槛：key = 院校 + 专业，value = 年份 -> 聚合后记录
         Map<String, Map<Integer, Map<String, Object>>> history = new HashMap<>();
         for (int year = fromYear; year <= toYear; year++) {
-            for (Map<String, Object> row : dataMapper.selectYearCutoffs(province, historyCategories, year)) {
+            List<Map<String, Object>> yearRows = TargetAggregator.aggregateYearRows(
+                    dataMapper.selectYearCutoffs(province, historyCategories, year), aggregateStrategy);
+            for (Map<String, Object> row : yearRows) {
                 String key = key(row.get("schoolName"), row.get("majorName"));
                 history.computeIfAbsent(key, k -> new HashMap<>()).put(year, row);
             }
         }
 
-        // 2. 加载目标年实际门槛（目标年使用当前科类，不映射到旧科类，避免标签口径不一致）
-        List<Map<String, Object>> actualRows = dataMapper.selectYearCutoffs(
-                province, List.of(category), targetYear);
+        // 2. 目标年实际门槛：对“是否至少有一个专业组可录”口径，标签始终取最容易录取
+        List<Map<String, Object>> actualRows = TargetAggregator.aggregateYearRows(
+                dataMapper.selectYearCutoffs(province, List.of(category), targetYear),
+                TargetAggregator.EASIEST);
         Map<String, Map<String, Object>> actual = new HashMap<>();
         for (Map<String, Object> row : actualRows) {
             actual.put(key(row.get("schoolName"), row.get("majorName")), row);
@@ -232,6 +245,7 @@ public class BacktestService {
         result.put("candidatesPerTarget", RATIOS.length);
         result.put("totalPredictions", labels.size());
         result.put("cutoffMape", cutoffApeN == 0 ? null : Math.round(cutoffApeSum / cutoffApeN * 10000) / 10000.0);
+        result.put("aggregationStrategy", aggregateStrategy);
 
         // 5. 指标
         Map<String, Object> metrics = new LinkedHashMap<>();

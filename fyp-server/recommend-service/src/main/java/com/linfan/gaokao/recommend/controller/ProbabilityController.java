@@ -78,11 +78,12 @@ public class ProbabilityController {
     public Result<Map<String, Object>> backtest(@RequestParam String province,
                                                 @RequestParam String category,
                                                 @RequestParam Integer targetYear,
-                                                @RequestParam(required = false) Integer sampleSize) {
+                                                @RequestParam(required = false) Integer sampleSize,
+                                                @RequestParam(required = false) String strategy) {
         // 回测属于计算密集型的管理/论文实验接口，不允许普通考生反复调用（防止资源滥用）
         if (!UserContext.isAdmin()) {
             throw new BizException("回测接口仅管理员可用");
         }
-        return Result.ok(backtestService.run(province, category, targetYear, sampleSize));
+        return Result.ok(backtestService.run(province, category, targetYear, sampleSize, strategy));
     }
 }
