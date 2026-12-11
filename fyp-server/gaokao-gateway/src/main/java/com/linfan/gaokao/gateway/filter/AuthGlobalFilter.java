@@ -56,6 +56,12 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
     /** 游客可直接体验智能推荐（只读计算，不写数据） */
     private static final String PUBLIC_RECOMMENDATION_PATH = "/api/recommend/recommendation";
 
+    /** 游客可直接体验 AI 条件解析/结果解读；方案体检需要登录 */
+    private static final List<String> PUBLIC_AI_POST_PATHS = List.of(
+            "/api/recommend/ai/intent",
+            "/api/recommend/ai/explain"
+    );
+
     private final ReactiveStringRedisTemplate redisTemplate;
 
     public AuthGlobalFilter(ReactiveStringRedisTemplate redisTemplate) {
@@ -137,9 +143,11 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
         }
         if (HttpMethod.GET.equals(method)) {
             return PUBLIC_NOTICE_PATH.equals(path)
+                    || "/api/recommend/ai/status".equals(path)
                     || PUBLIC_DATA_PREFIXES.stream().anyMatch(path::startsWith);
         }
-        if (HttpMethod.POST.equals(method) && PUBLIC_RECOMMENDATION_PATH.equals(path) && token == null) {
+        if (HttpMethod.POST.equals(method) && token == null
+                && (PUBLIC_RECOMMENDATION_PATH.equals(path) || PUBLIC_AI_POST_PATHS.contains(path))) {
             return true;
         }
         return false;

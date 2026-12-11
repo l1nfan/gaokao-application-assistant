@@ -47,6 +47,7 @@
             <el-tag type="info" effect="plain" size="small" class="ml">待评估 {{ plan.gradient?.unknown ?? 0 }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="分享时间" :span="2">{{ formatDateTime(plan.sharedAt) }}</el-descriptions-item>
+          <el-descriptions-item label="有效期至" :span="2">{{ formatDateTime(plan.expiresAt) }}</el-descriptions-item>
         </el-descriptions>
 
         <div v-if="plan.gradient?.tips?.length" class="tips">

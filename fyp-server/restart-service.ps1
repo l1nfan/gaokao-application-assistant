@@ -64,6 +64,10 @@ $cmdFile = Join-Path $env:TEMP ('start-' + $Module + '.cmd')
 $cmdLines = @('@echo off')
 if ($env:MYSQL_PASSWORD) { $cmdLines += ('set "MYSQL_PASSWORD=' + $env:MYSQL_PASSWORD + '"') }
 if ($env:INTERNAL_TOKEN) { $cmdLines += ('set "INTERNAL_TOKEN=' + $env:INTERNAL_TOKEN + '"') }
+if ($env:DEEPSEEK_API_KEY) { $cmdLines += ('set "DEEPSEEK_API_KEY=' + $env:DEEPSEEK_API_KEY + '"') }
+if ($env:AI_BASE_URL) { $cmdLines += ('set "AI_BASE_URL=' + $env:AI_BASE_URL + '"') }
+if ($env:AI_MODEL) { $cmdLines += ('set "AI_MODEL=' + $env:AI_MODEL + '"') }
+if ($env:AI_TIMEOUT_SECONDS) { $cmdLines += ('set "AI_TIMEOUT_SECONDS=' + $env:AI_TIMEOUT_SECONDS + '"') }
 $cmdLines += ('"' + $java + '" -jar "' + $jarPath + '" --server.port=' + $Port + ' > "' + $log + '" 2> "' + $err + '"')
 Set-Content -LiteralPath $cmdFile -Value $cmdLines -Encoding ascii
 $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', ('"' + $cmdFile + '"')) `

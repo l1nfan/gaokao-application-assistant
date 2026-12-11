@@ -20,7 +20,7 @@ spring:
       # 避免下游长查询无限挂起；前端 axios 超时 15s，这里放宽到 30s
       httpclient:
         connect-timeout: 3000
-        response-timeout: 30s
+        response-timeout: 120s
       routes:
         - id: user-service
           uri: http://127.0.0.1:8081

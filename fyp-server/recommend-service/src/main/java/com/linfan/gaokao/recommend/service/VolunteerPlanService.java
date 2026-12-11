@@ -44,20 +44,23 @@ public class VolunteerPlanService {
     /** 分享码字符集，去掉 0/O/1/I 等易混淆字符 */
     private static final String SHARE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final SecureRandom SHARE_RANDOM = new SecureRandom();
+    private static final int SHARE_VALID_DAYS = 30;
 
     private final VolunteerPlanMapper planMapper;
     private final VolunteerItemMapper itemMapper;
     private final ProbabilityService probabilityService;
+    private final RankConverter rankConverter;
     private final ParentBindingMapper parentBindingMapper;
     private final PlanPdfService planPdfService;
 
     public VolunteerPlanService(VolunteerPlanMapper planMapper, VolunteerItemMapper itemMapper,
-                                ProbabilityService probabilityService,
+                                ProbabilityService probabilityService, RankConverter rankConverter,
                                 ParentBindingMapper parentBindingMapper,
                                 PlanPdfService planPdfService) {
         this.planMapper = planMapper;
         this.itemMapper = itemMapper;
         this.probabilityService = probabilityService;
+        this.rankConverter = rankConverter;
         this.parentBindingMapper = parentBindingMapper;
         this.planPdfService = planPdfService;
     }
@@ -118,6 +121,7 @@ public class VolunteerPlanService {
         plan.setRankNo(request.getRankNo());
         plan.setStatus(STATUS_DRAFT);
         plan.setRemark(trim(request.getRemark()));
+        normalizeScoreRank(plan);
         planMapper.insert(plan);
         return detail(plan.getId());
     }
@@ -152,6 +156,7 @@ public class VolunteerPlanService {
         if (request.getRemark() != null) {
             plan.setRemark(trim(request.getRemark()));
         }
+        normalizeScoreRank(plan);
         planMapper.updateById(plan);
         // 考生分数/省份等变化后，重新评估全部志愿
         recomputeItems(plan);
@@ -189,9 +194,17 @@ public class VolunteerPlanService {
     public Map<String, Object> createItem(Long planId, ItemRequest request) {
         VolunteerPlan plan = ownPlan(planId);
         ensureEditable(plan);
+        if (normalizeScoreRank(plan)) {
+            planMapper.updateById(plan);
+            // 分数/位次被校正后，既有志愿的概率也要按新口径重算，避免同一方案内口径分裂
+            recomputeItems(plan);
+        }
         VolunteerItem item = new VolunteerItem();
         item.setPlanId(planId);
         fillItem(item, request);
+        if (isDuplicateItem(planId, item, null)) {
+            throw new BizException("该院校专业已在志愿表中，请勿重复添加");
+        }
         item.setSortOrder(nextSortOrder(planId));
         evaluate(plan, item);
         itemMapper.insert(item);
@@ -201,11 +214,18 @@ public class VolunteerPlanService {
     public Map<String, Object> updateItem(Long planId, Long itemId, ItemRequest request) {
         VolunteerPlan plan = ownPlan(planId);
         ensureEditable(plan);
+        if (normalizeScoreRank(plan)) {
+            planMapper.updateById(plan);
+            recomputeItems(plan);
+        }
         VolunteerItem item = itemMapper.selectById(itemId);
         if (item == null || !planId.equals(item.getPlanId())) {
             throw new BizException("志愿项不存在");
         }
         fillItem(item, request);
+        if (isDuplicateItem(planId, item, itemId)) {
+            throw new BizException("该院校专业已在志愿表中，请勿重复添加");
+        }
         evaluate(plan, item);
         itemMapper.updateById(item);
         return detail(planId);
@@ -254,8 +274,38 @@ public class VolunteerPlanService {
      */
     public Map<String, Object> recompute(Long planId) {
         VolunteerPlan plan = ownPlan(planId);
+        if (normalizeScoreRank(plan)) {
+            planMapper.updateById(plan);
+        }
         recomputeItems(plan);
         return detail(planId);
+    }
+
+    /**
+     * 方案分数与位次必须同源：分数优先时按当年一分一段换算位次，只有位次时反推分数。
+     * 避免用户改了分数但位次仍保留旧值，导致加志愿时概率按旧位次计算而“失真”。
+     */
+    private boolean normalizeScoreRank(VolunteerPlan plan) {
+        if (plan == null || !StringUtils.hasText(plan.getProvince())
+                || !StringUtils.hasText(plan.getCategory()) || plan.getExamYear() == null) {
+            return false;
+        }
+        if (plan.getScore() != null) {
+            Integer rank = rankConverter.rankByScore(plan.getProvince(), plan.getExamYear(),
+                    plan.getCategory(), plan.getScore());
+            if (rank != null && !rank.equals(plan.getRankNo())) {
+                plan.setRankNo(rank);
+                return true;
+            }
+        } else if (plan.getRankNo() != null) {
+            Integer score = rankConverter.scoreValueByRank(plan.getProvince(), plan.getExamYear(),
+                    plan.getCategory(), plan.getRankNo());
+            if (score != null && !score.equals(plan.getScore())) {
+                plan.setScore(score);
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -271,7 +321,8 @@ public class VolunteerPlanService {
      */
     public Map<String, Object> createShare(Long planId) {
         VolunteerPlan plan = ownPlan(planId);
-        if (!StringUtils.hasText(plan.getShareCode())) {
+        boolean expired = isShareExpired(plan);
+        if (!StringUtils.hasText(plan.getShareCode()) || expired) {
             plan.setShareCode(generateUniqueShareCode());
             plan.setShareCreatedAt(LocalDateTime.now());
             planMapper.updateById(plan);
@@ -304,11 +355,15 @@ public class VolunteerPlanService {
         if (plan == null) {
             throw new BizException("分享码无效或分享已取消");
         }
+        if (isShareExpired(plan)) {
+            throw new BizException("分享码已过期，请让方案所有者重新生成");
+        }
         Map<String, Object> assessment = buildAssessment(plan);
         assessment.put("shared", true);
         assessment.put("readOnly", true);
         assessment.put("shareCode", plan.getShareCode());
         assessment.put("sharedAt", plan.getShareCreatedAt());
+        assessment.put("expiresAt", shareExpireAt(plan));
         assessment.put("note", "该页面为方案只读分享，数据仅供志愿填报参考");
         return assessment;
     }
@@ -368,14 +423,29 @@ public class VolunteerPlanService {
 
     private Map<String, Object> shareMap(VolunteerPlan plan) {
         Map<String, Object> map = new LinkedHashMap<>();
+        boolean expired = isShareExpired(plan);
         map.put("planId", plan.getId());
         map.put("planName", plan.getName());
         map.put("shareCode", plan.getShareCode());
         map.put("sharedAt", plan.getShareCreatedAt());
-        map.put("shareUrl", StringUtils.hasText(plan.getShareCode()) ? "/share/" + plan.getShareCode() : null);
-        map.put("note", StringUtils.hasText(plan.getShareCode())
-                ? "任何拿到分享码的人都可以只读查看该方案" : "尚未分享");
+        map.put("expiresAt", shareExpireAt(plan));
+        map.put("expired", expired);
+        map.put("shareUrl", StringUtils.hasText(plan.getShareCode()) && !expired
+                ? "/share/" + plan.getShareCode() : null);
+        map.put("note", !StringUtils.hasText(plan.getShareCode())
+                ? "尚未分享"
+                : expired ? "分享已过期，请重新生成分享码" : "任何拿到分享码的人都可以只读查看该方案，有效期 " + SHARE_VALID_DAYS + " 天");
         return map;
+    }
+
+    private LocalDateTime shareExpireAt(VolunteerPlan plan) {
+        return plan.getShareCreatedAt() == null ? null : plan.getShareCreatedAt().plusDays(SHARE_VALID_DAYS);
+    }
+
+    private boolean isShareExpired(VolunteerPlan plan) {
+        return StringUtils.hasText(plan.getShareCode())
+                && (plan.getShareCreatedAt() == null
+                || plan.getShareCreatedAt().plusDays(SHARE_VALID_DAYS).isBefore(LocalDateTime.now()));
     }
 
     private String generateUniqueShareCode() {
@@ -455,6 +525,28 @@ public class VolunteerPlanService {
         item.setBatch(trim(request.getBatch()));
         item.setSubjectRequirement(trim(request.getSubjectRequirement()));
         item.setRemark(trim(request.getRemark()));
+    }
+
+    /** 同一院校+专业+专业组+批次视为重复志愿；不同专业组仍允许保留。 */
+    private boolean isDuplicateItem(Long planId, VolunteerItem item, Long excludeItemId) {
+        for (VolunteerItem existing : listItems(planId)) {
+            if (excludeItemId != null && excludeItemId.equals(existing.getId())) {
+                continue;
+            }
+            if (same(existing.getSchoolName(), item.getSchoolName())
+                    && same(existing.getMajorName(), item.getMajorName())
+                    && same(existing.getMajorGroup(), item.getMajorGroup())
+                    && same(existing.getBatch(), item.getBatch())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean same(String left, String right) {
+        String a = left == null ? "" : left.trim();
+        String b = right == null ? "" : right.trim();
+        return a.equals(b);
     }
 
     private Map<String, Object> gradient(List<VolunteerItem> items) {
