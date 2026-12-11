@@ -18,6 +18,8 @@
             <el-button type="primary" plain :disabled="toolbarDisabled" @click="onExportCsv">导出 Excel（CSV）</el-button>
             <el-button type="success" plain :disabled="toolbarDisabled" @click="onExportPdf">导出 PDF</el-button>
             <el-button :disabled="toolbarDisabled" @click="onRecompute">重新评估</el-button>
+            <el-button v-if="aiEnabled" type="primary" plain :disabled="toolbarDisabled"
+                       :loading="aiAuditing" @click="onAiAudit">AI 体检</el-button>
           </div>
 
           <el-alert type="info" :closable="false" show-icon class="model-note"
@@ -62,6 +64,34 @@
             <div v-if="assessment.gradient.tips && assessment.gradient.tips.length" class="tips">
               <el-alert v-for="(tip, i) in assessment.gradient.tips" :key="i" :title="tip"
                         type="warning" :closable="false" show-icon class="tip" />
+            </div>
+
+            <div v-if="aiEnabled" class="ai-audit-card">
+              <div class="ai-audit-head">
+                <div>
+                  <span class="ai-badge">✨ AI</span>
+                  <b>方案体检</b>
+                  <span class="sub">基于当前方案的真实评估数据，只给诊断和建议，不直接修改方案</span>
+                </div>
+                <el-button size="small" type="primary" plain :loading="aiAuditing" @click="onAiAudit">
+                  {{ aiAudit ? '重新体检' : '开始体检' }}
+                </el-button>
+              </div>
+              <el-alert v-if="aiAuditError" type="warning" :closable="false" show-icon :title="aiAuditError" />
+              <div v-if="aiAudit" class="ai-audit-body">
+                <p class="ai-audit-summary">{{ aiAudit.summary }}</p>
+                <div v-for="(finding, i) in aiAudit.findings" :key="i" class="ai-finding">
+                  <el-tag size="small" :type="aiLevelType(finding.level)">{{ finding.level }}</el-tag>
+                  <b>{{ finding.title }}</b>
+                  <div v-if="finding.evidence" class="ai-finding-line">依据：{{ finding.evidence }}</div>
+                  <div v-if="finding.advice" class="ai-finding-line">建议：{{ finding.advice }}</div>
+                </div>
+                <div v-if="aiAudit.nextSteps?.length" class="ai-next-steps">
+                  <div class="ai-section-title">下一步</div>
+                  <div v-for="(step, i) in aiAudit.nextSteps" :key="i">· {{ step }}</div>
+                </div>
+                <div class="ai-disclaimer">{{ aiAudit.disclaimer }}</div>
+              </div>
             </div>
 
             <el-table :data="assessment.items" border stripe class="item-table">
@@ -254,8 +284,8 @@
 
     <el-dialog v-model="shareDialogVisible" title="方案只读分享" width="560px">
       <el-alert type="info" :closable="false" show-icon
-                title="分享码只包含方案信息、志愿项与概率，不包含账号和联系方式；任何拿到分享码的人都可以只读查看。" />
-      <div v-if="shareInfo?.shareCode" class="share-box">
+                title="分享码只包含方案信息、志愿项与概率，不包含账号和联系方式；分享码有效期为 30 天，过期后需要重新生成。" />
+      <div v-if="shareInfo?.shareCode && !shareInfo?.expired" class="share-box">
         <el-form label-width="90px">
           <el-form-item label="分享码">
             <el-input :model-value="shareInfo.shareCode" readonly style="width: 220px" />
@@ -267,6 +297,9 @@
           <el-form-item label="生成时间">
             <span>{{ formatDateTime(shareInfo.sharedAt) }}</span>
           </el-form-item>
+          <el-form-item label="有效期至">
+            <span>{{ formatDateTime(shareInfo.expiresAt) }}</span>
+          </el-form-item>
         </el-form>
         <div class="share-actions">
           <el-button type="primary" @click="copyText(shareLink)">复制分享链接</el-button>
@@ -274,8 +307,8 @@
           <el-button type="danger" plain @click="onRevokeShare">取消分享</el-button>
         </div>
       </div>
-      <el-empty v-else description="尚未分享该方案" :image-size="70">
-        <el-button type="primary" @click="onGenerateShare">生成分享码</el-button>
+      <el-empty v-else :description="shareInfo?.expired ? '分享已过期，请重新生成分享码' : '尚未分享该方案'" :image-size="70">
+        <el-button type="primary" @click="onGenerateShare">{{ shareInfo?.expired ? '重新生成分享码' : '生成分享码' }}</el-button>
       </el-empty>
       <template #footer>
         <el-button @click="shareDialogVisible = false">关闭</el-button>
@@ -293,7 +326,7 @@ import {
   comparePlans, createPlanShare, duplicatePlan, exportPlanCsv, exportPlanPdf as exportPlanPdfApi,
   exportStudentPlanCsv, exportStudentPlanPdf, getPlanAssessment,
   getPlanShare, getStudentPlanAssessment, listChildren, listPlans, listStudentPlans, recomputePlan,
-  revokePlanShare, updatePlan
+  revokePlanShare, updatePlan, auditPlan, getAiStatus
 } from '../api/recommend'
 import { formatDateTime } from '../utils/format'
 
@@ -306,6 +339,10 @@ const plans = ref([])
 const selectedPlanId = ref(null)
 const assessment = ref(null)
 const toolbarDisabled = computed(() => auth.isLoggedIn && !selectedPlanId.value)
+const aiEnabled = ref(false)
+const aiAuditing = ref(false)
+const aiAudit = ref(null)
+const aiAuditError = ref('')
 const compareIds = ref([])
 const compare = ref(null)
 const comparing = ref(false)
@@ -321,7 +358,7 @@ const shareDialogVisible = ref(false)
 const shareInfo = ref(null)
 const shareLink = computed(() => {
   const code = shareInfo.value?.shareCode
-  return code ? `${window.location.origin}/share/${code}` : ''
+  return code && !shareInfo.value?.expired ? `${window.location.origin}/share/${code}` : ''
 })
 
 const riskTagType = (level) => {
@@ -333,6 +370,34 @@ const riskTagType = (level) => {
 }
 const bucketType = (bucket) => (bucket === '冲' ? 'danger' : bucket === '稳' ? 'warning' : 'success')
 const probColor = (p) => (p >= 0.7 ? '#67c23a' : p >= 0.35 ? '#e6a23c' : '#f56c6c')
+const aiLevelType = (level) => (level === '高' ? 'danger' : level === '中' ? 'warning' : 'success')
+
+async function loadAiStatus() {
+  try {
+    const data = await getAiStatus()
+    aiEnabled.value = data?.enabled === true
+  } catch (e) {
+    aiEnabled.value = false
+  }
+}
+
+async function onAiAudit() {
+  if (!(await ensureLogin('登录后才能使用 AI 方案体检'))) {
+    return
+  }
+  if (!selectedPlanId.value) {
+    return
+  }
+  aiAuditing.value = true
+  aiAuditError.value = ''
+  try {
+    aiAudit.value = await auditPlan(selectedPlanId.value)
+  } catch (e) {
+    aiAuditError.value = e?.message ? String(e.message) : 'AI 方案体检失败，请稍后重试'
+  } finally {
+    aiAuditing.value = false
+  }
+}
 
 async function loadPlans() {
   if (!auth.isLoggedIn) {
@@ -351,6 +416,8 @@ async function loadAssessment() {
     return
   }
   if (!selectedPlanId.value) return
+  aiAudit.value = null
+  aiAuditError.value = ''
   assessment.value = await getPlanAssessment(selectedPlanId.value)
 }
 
@@ -542,6 +609,7 @@ async function exportChildFromDialog() {
 }
 
 onMounted(async () => {
+  await loadAiStatus()
   if (!auth.isLoggedIn) {
     return
   }
@@ -610,5 +678,65 @@ onMounted(async () => {
 }
 .model-note {
   margin-top: 10px;
+}
+.ai-audit-card {
+  border: 1px solid #e1eaf7;
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  background: #fafcff;
+}
+.ai-audit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #303133;
+}
+.ai-badge {
+  display: inline-block;
+  color: #409eff;
+  background: #ecf5ff;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-right: 4px;
+  font-size: 12px;
+}
+.ai-audit-body {
+  margin-top: 10px;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.ai-audit-summary {
+  color: #303133;
+  font-size: 14px;
+  margin: 4px 0 8px;
+}
+.ai-finding {
+  padding: 8px 0;
+  border-top: 1px dashed #e1eaf7;
+}
+.ai-finding b {
+  margin-left: 6px;
+}
+.ai-finding-line {
+  margin-top: 3px;
+}
+.ai-next-steps {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e1eaf7;
+}
+.ai-section-title {
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 3px;
+}
+.ai-disclaimer {
+  margin-top: 8px;
+  color: #a8abb2;
+  font-size: 12px;
 }
 </style>

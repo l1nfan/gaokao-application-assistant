@@ -10,6 +10,39 @@
           </div>
         </div>
       </template>
+      <div v-if="aiEnabled" class="ai-entry">
+        <div class="ai-entry-head">
+          <div>
+            <span class="ai-badge">✨ AI</span>
+            <b>帮我填条件</b>
+            <span class="sub">用一句话描述需求；推荐和概率仍由系统概率引擎计算</span>
+          </div>
+          <el-button link type="primary" class="ai-toggle" @click="aiOpen = !aiOpen">
+            {{ aiOpen ? '收起' : '展开' }}
+          </el-button>
+        </div>
+        <div v-if="aiOpen" class="ai-entry-body">
+          <el-input v-model="aiText" type="textarea" :rows="2" maxlength="500" show-word-limit
+                    placeholder="例如：广东物理类 600 分，位次 3 万左右，想学计算机，优先省内，冲稳保各 6 个，不要中外合作" />
+          <div class="ai-entry-actions">
+            <span class="ai-privacy">仅发送省份、分数、位次与偏好，不发送姓名和手机号</span>
+            <el-button size="small" @click="aiOpen = false">取消</el-button>
+            <el-button size="small" type="primary" :loading="aiParsing" @click="parseIntent">解析条件</el-button>
+          </div>
+          <el-alert v-if="aiIntentError" type="warning" :closable="false" show-icon :title="aiIntentError" />
+          <div v-if="aiParsed" class="ai-parse-result">
+            <div class="ai-parse-reply">{{ aiParsed.reply }}</div>
+            <div class="ai-tags">
+              <el-tag v-for="item in aiParsed.recognized" :key="item" size="small" type="success" effect="plain">
+                {{ item }}
+              </el-tag>
+            </div>
+            <el-alert v-if="aiParsed.unsupported?.length" type="info" :closable="false" show-icon
+                      :title="`暂不支持：${aiParsed.unsupported.join('；')}`" />
+            <el-button type="primary" size="small" @click="applyAiIntent">按这些条件生成</el-button>
+          </div>
+        </div>
+      </div>
       <el-form :model="form" inline label-width="76px" size="small">
         <el-form-item label="考生省份">
           <el-select v-model="form.province" clearable style="width: 110px" placeholder="请选择"
@@ -75,7 +108,9 @@
         </el-form-item>
       </el-form>
       <el-alert type="info" :closable="false" show-icon
-                title="数据覆盖 2022–2026；2026 年已补一分一段、控制线和本科批投档线，专业级录取明细仍以 2022–2025 为主。选科要求是招生专业要求，不是考生自己的选科组合，不确定时选“不限”。" />
+                title="数据覆盖 2022–2026；2026 年已补广东一分一段、控制线、本科批投档线及深圳大学公开的专业级数据，其余专业明细仍以 2022–2025 为主，筛选选项按最近可用专业数据兜底。选科要求是招生专业要求，不是考生自己的选科组合，不确定时选“不限”。" />
+      <el-alert v-if="yearAdjusted" type="warning" :closable="false" show-icon class="guest-tip"
+                :title="`档案高考年份 ${yearAdjusted} 超出当前数据范围，已按 ${DATA_MAX_YEAR} 参考年计算`" />
       <el-alert v-if="!auth.isLoggedIn" type="warning" :closable="false" show-icon class="guest-tip"
                 title="游客体验：填写分数/位次后可直接生成推荐；加入志愿表需要登录或注册。" />
     </el-card>
@@ -94,6 +129,37 @@
                 :title="result.historyMappingNote" class="history-note" />
       <el-alert v-if="preferencesText" type="success" show-icon :closable="false"
                 :title="preferencesText" class="history-note" />
+      <div class="ai-explain-card">
+        <div class="ai-explain-head">
+          <div>
+            <span class="ai-badge">✨ AI</span>
+            <b>解读本次结果</b>
+            <span class="sub">AI 只解读已有数据，不重新计算概率</span>
+          </div>
+          <el-button size="small" type="primary" plain :loading="aiExplaining" @click="explainResult">
+            {{ aiExplain ? '重新解读' : '生成解读' }}
+          </el-button>
+        </div>
+        <el-alert v-if="aiExplainError" type="warning" :closable="false" show-icon :title="aiExplainError" />
+        <div v-if="aiExplain" class="ai-explain-body">
+          <p class="ai-summary">{{ aiExplain.summary }}</p>
+          <p v-if="aiExplain.positioning" class="ai-positioning">{{ aiExplain.positioning }}</p>
+          <div v-for="layer in aiExplain.layerInsights" :key="layer.label" class="ai-insight">
+            <b>{{ layer.label }}：</b>{{ layer.insight }}
+          </div>
+          <div v-if="aiExplain.suggestions?.length" class="ai-suggestions">
+            <div class="ai-section-title">可尝试的调整</div>
+            <div v-for="(s, i) in aiExplain.suggestions" :key="i" class="ai-suggestion">
+              <b>{{ s.title }}</b>
+              <span>{{ s.detail }}</span>
+            </div>
+          </div>
+          <div v-if="aiExplain.dataNotes?.length" class="ai-data-notes">
+            数据说明：{{ aiExplain.dataNotes.join('；') }}
+          </div>
+          <div class="ai-disclaimer">{{ aiExplain.disclaimer }}</div>
+        </div>
+      </div>
       <el-row :gutter="16">
         <el-col v-for="layer in layerCards" :key="layer.key" :span="8">
           <el-card class="layer-card" :class="'layer-' + layer.key">
@@ -163,7 +229,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { createPlan, addPlanItem, getRecommendations, listPlans } from '../api/recommend'
+import { createPlan, addPlanItem, getRecommendations, listPlans, getAiStatus, parseAiIntent, explainRecommendation } from '../api/recommend'
 import { getMyProfile, listMyStudents } from '../api/auth'
 import { useAuthStore } from '../stores/auth'
 import { useLoginGate } from '../composables/useLoginGate'
@@ -173,6 +239,8 @@ const provinces = ['北京', '天津', '河北', '山西', '内蒙古', '辽宁'
   '安徽', '福建', '江西', '山东', '河南', '湖北', '湖南', '广东', '广西', '海南', '重庆', '四川', '贵州',
   '云南', '西藏', '陕西', '甘肃', '青海', '宁夏', '新疆']
 const years = [2026, 2025, 2024, 2023, 2022]
+const DATA_MAX_YEAR = 2026
+const yearAdjusted = ref(null)
 const categoryOptions = ref(['物理类', '历史类', '理科', '文科', '综合'])
 const batchOptions = ref([])
 const subjectOptions = ref([])
@@ -191,6 +259,17 @@ const only211 = ref(null)
 const generating = ref(false)
 const result = ref(null)
 const errorHint = ref('')
+
+// AI 条件解析与结果解读（嵌入当前推荐页，不新增页面）
+const aiEnabled = ref(false)
+const aiOpen = ref(false)
+const aiText = ref('')
+const aiParsing = ref(false)
+const aiParsed = ref(null)
+const aiIntentError = ref('')
+const aiExplaining = ref(false)
+const aiExplain = ref(null)
+const aiExplainError = ref('')
 const preferencesText = computed(() => {
   const applied = result.value?.preferencesApplied
   if (!applied) return ''
@@ -241,7 +320,14 @@ async function loadProfile() {
     }
     if (data) {
       form.province = data.province || form.province
-      form.examYear = data.examYear || form.examYear
+      const profileYear = Number(data.examYear)
+      if (profileYear > DATA_MAX_YEAR) {
+        yearAdjusted.value = profileYear
+        form.examYear = DATA_MAX_YEAR
+      } else if (profileYear) {
+        yearAdjusted.value = null
+        form.examYear = profileYear
+      }
       form.category = data.category || form.category
       form.score = data.score ?? form.score
       form.rank = data.rankNo ?? form.rank
@@ -252,22 +338,29 @@ async function loadProfile() {
   }
 }
 
+/** 2026 目标年暂无专业级录取明细，筛选下拉用最近有专业数据的 2025 兜底。 */
+function filterDataYear() {
+  return form.examYear === DATA_MAX_YEAR ? DATA_MAX_YEAR - 1 : form.examYear
+}
+
 /** 按省份动态加载实际存在的科类（避免选到该省没有的科类）。 */
 async function loadCategoryOptions() {
   try {
     const data = await getScoreFilters({
       province: form.province || undefined,
-      examYear: form.examYear || undefined
+      examYear: filterDataYear() || undefined
     })
     const list = (data.categories || []).map((o) => o.value)
-    if (list.length) {
-      categoryOptions.value = list
-    }
+    categoryOptions.value = list
   } catch (e) {
-    // 保留默认科类列表
+    // 请求失败时保留当前选项，不把用户已选科类清空
+    return
   }
-  if (!categoryOptions.value.includes(form.category)) {
-    form.category = categoryOptions.value[0] || ''
+  if (categoryOptions.value.length && !categoryOptions.value.includes(form.category)) {
+    form.category = categoryOptions.value[0]
+    form.rank = null
+  } else if (categoryOptions.value.length === 0) {
+    form.category = ''
     form.rank = null
   }
 }
@@ -288,8 +381,8 @@ function filterSubjectOptions(list) {
 async function loadFilterOptions() {
   try {
     const [scoreData, majorData] = await Promise.all([
-      getScoreFilters({ province: form.province || undefined, examYear: form.examYear || undefined }),
-      getMajorFilters({ province: form.province || undefined, examYear: form.examYear || undefined })
+      getScoreFilters({ province: form.province || undefined, examYear: filterDataYear() || undefined }),
+      getMajorFilters({ province: form.province || undefined, examYear: filterDataYear() || undefined })
     ])
     batchOptions.value = (scoreData.batches || []).map((o) => o.value)
     if (batchOptions.value.length === 0) {
@@ -315,7 +408,7 @@ async function searchMajors(keyword) {
     const data = await getMajorPage({
       keyword: keyword && keyword.trim() ? keyword.trim() : undefined,
       province: form.province || undefined,
-      examYear: form.examYear || undefined,
+      examYear: filterDataYear() || undefined,
       category: form.category || undefined,
       sortBy: 'schoolCount',
       page: 1,
@@ -353,11 +446,98 @@ async function onCategoryChange() {
 }
 
 async function onProvinceChange() {
+  // 省份/年份变化时先清空旧科类与位次，避免沿用上一个省份的科类（如艺术类）
   form.rank = null
-  await loadCategoryOptions()
+  form.category = ''
   form.subjectRequirement = ''
+  await loadCategoryOptions()
   await Promise.all([loadFilterOptions(), searchMajors()])
   await generate()
+}
+
+function buildRecommendRequest() {
+  return {
+    province: form.province,
+    category: form.category,
+    examYear: form.examYear,
+    score: form.score ?? undefined,
+    rank: form.rank ?? undefined,
+    majorKeyword: form.majorKeyword || undefined,
+    schoolKeyword: form.schoolKeyword || undefined,
+    schoolProvince: form.schoolProvince || undefined,
+    batch: form.batch || undefined,
+    subjectRequirement: form.subjectRequirement || undefined,
+    is985: only985.value ?? undefined,
+    is211: only211.value ?? undefined,
+    excludeSpecial: form.excludeSpecial,
+    limitPerLayer: form.limitPerLayer
+  }
+}
+
+async function loadAiStatus() {
+  try {
+    const data = await getAiStatus()
+    aiEnabled.value = data?.enabled === true
+  } catch (e) {
+    aiEnabled.value = false
+  }
+}
+
+async function parseIntent() {
+  if (!aiText.value.trim()) {
+    ElMessage.warning('请先输入一句志愿需求')
+    return
+  }
+  aiParsing.value = true
+  aiIntentError.value = ''
+  aiParsed.value = null
+  try {
+    aiParsed.value = await parseAiIntent(aiText.value.trim(), buildRecommendRequest())
+  } catch (e) {
+    aiIntentError.value = e?.message ? String(e.message) : 'AI 解析失败，请稍后重试或手动填写'
+  } finally {
+    aiParsing.value = false
+  }
+}
+
+async function applyAiIntent() {
+  if (!aiParsed.value?.conditions) {
+    return
+  }
+  const c = aiParsed.value.conditions
+  for (const key of ['province', 'category', 'examYear', 'score', 'rank', 'majorKeyword',
+    'schoolKeyword', 'schoolProvince', 'batch', 'subjectRequirement', 'excludeSpecial', 'limitPerLayer']) {
+    if (Object.prototype.hasOwnProperty.call(c, key)) {
+      form[key] = c[key]
+    }
+  }
+  only985.value = c.is985 ?? null
+  only211.value = c.is211 ?? null
+  await loadCategoryOptions()
+  if (categoryOptions.value.length && !categoryOptions.value.includes(form.category)) {
+    const fallback = categoryOptions.value[0]
+    ElMessage.warning(`该省份/年份暂无“${form.category}”科类数据，已切换为“${fallback}”`)
+    form.category = fallback
+  }
+  aiOpen.value = false
+  aiParsed.value = null
+  aiText.value = ''
+  await generate()
+}
+
+async function explainResult() {
+  if (!result.value) {
+    return
+  }
+  aiExplaining.value = true
+  aiExplainError.value = ''
+  try {
+    aiExplain.value = await explainRecommendation(buildRecommendRequest())
+  } catch (e) {
+    aiExplainError.value = e?.message ? String(e.message) : 'AI 解读失败，请稍后重试'
+  } finally {
+    aiExplaining.value = false
+  }
 }
 
 async function generate() {
@@ -365,25 +545,16 @@ async function generate() {
     ElMessage.warning('请至少填写省份、科类与分数/位次')
     return
   }
+  if (categoryOptions.value.length && !categoryOptions.value.includes(form.category)) {
+    ElMessage.warning(`当前可选科类为：${categoryOptions.value.join('、')}，请重新选择科类`)
+    return
+  }
   generating.value = true
   errorHint.value = ''
+  aiExplain.value = null
+  aiExplainError.value = ''
   try {
-    result.value = await getRecommendations({
-      province: form.province,
-      category: form.category,
-      examYear: form.examYear,
-      score: form.score ?? undefined,
-      rank: form.rank ?? undefined,
-      majorKeyword: form.majorKeyword || undefined,
-      schoolKeyword: form.schoolKeyword || undefined,
-      schoolProvince: form.schoolProvince || undefined,
-      batch: form.batch || undefined,
-      subjectRequirement: form.subjectRequirement || undefined,
-      is985: only985.value ?? undefined,
-      is211: only211.value ?? undefined,
-      excludeSpecial: form.excludeSpecial,
-      limitPerLayer: form.limitPerLayer
-    })
+    result.value = await getRecommendations(buildRecommendRequest())
   } catch (e) {
     result.value = null
     errorHint.value = e?.message ? String(e.message) : '推荐生成失败，请稍后重试'
@@ -455,6 +626,7 @@ async function confirmAdd() {
 }
 
 onMounted(async () => {
+  await loadAiStatus()
   await loadProfile()
   await loadCategoryOptions()
   await Promise.all([loadFilterOptions(), searchMajors(), searchSchools(), loadPlans()])
@@ -547,6 +719,118 @@ onMounted(async () => {
 }
 .add-tip {
   color: #909399;
+  font-size: 12px;
+}
+.ai-entry {
+  border: 1px solid #d9ecff;
+  background: linear-gradient(135deg, #f5f9ff 0%, #fbfdff 100%);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+.ai-entry-head,
+.ai-explain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #303133;
+}
+.ai-badge {
+  display: inline-block;
+  color: #409eff;
+  background: #ecf5ff;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-right: 4px;
+  font-size: 12px;
+}
+.ai-toggle {
+  font-size: 12px;
+}
+.ai-entry-body {
+  margin-top: 10px;
+}
+.ai-entry-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.ai-privacy {
+  color: #909399;
+  font-size: 12px;
+  margin-right: auto;
+}
+.ai-parse-result {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #d9ecff;
+}
+.ai-parse-reply {
+  color: #606266;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.ai-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.ai-explain-card {
+  border: 1px solid #e1eaf7;
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 4px 0 16px;
+  background: #fafcff;
+}
+.ai-explain-body {
+  margin-top: 10px;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.ai-summary {
+  color: #303133;
+  font-size: 14px;
+  margin: 4px 0 8px;
+}
+.ai-positioning {
+  margin: 0 0 8px;
+  color: #606266;
+}
+.ai-insight {
+  padding: 3px 0;
+}
+.ai-suggestions {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e1eaf7;
+}
+.ai-section-title {
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 4px;
+}
+.ai-suggestion {
+  padding: 3px 0;
+}
+.ai-suggestion b {
+  margin-right: 6px;
+  color: #409eff;
+}
+.ai-data-notes {
+  margin-top: 8px;
+  color: #909399;
+  font-size: 12px;
+}
+.ai-disclaimer {
+  margin-top: 8px;
+  color: #a8abb2;
   font-size: 12px;
 }
 </style>

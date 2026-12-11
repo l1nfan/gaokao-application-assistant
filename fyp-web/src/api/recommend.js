@@ -89,6 +89,28 @@ export function getRecommendations(data) {
   return http.post('/recommend/recommendation', data)
 }
 
+/* ===================== AI 志愿助手（DeepSeek，嵌入推荐页/方案评估页） ===================== */
+
+/** AI 是否已配置（未配置时前端隐藏入口） */
+export function getAiStatus() {
+  return http.get('/recommend/ai/status')
+}
+
+/** 自然语言 → 推荐筛选条件（只解析，不返回录取结果） */
+export function parseAiIntent(text, current) {
+  return http.post('/recommend/ai/intent', { text, current }, { timeout: 125000 })
+}
+
+/** 基于真实推荐结果生成解读 */
+export function explainRecommendation(data) {
+  return http.post('/recommend/ai/explain', data, { timeout: 125000 })
+}
+
+/** 基于真实方案评估生成体检报告（需登录） */
+export function auditPlan(planId) {
+  return http.post(`/recommend/ai/plan-audit/${planId}`, null, { timeout: 125000 })
+}
+
 /* ===================== 方案评估 / 对比 / 导出（模块9） ===================== */
 
 /** 方案整体风险评估 */

@@ -33,3 +33,11 @@ management:
     web:
       exposure:
         include: health,info
+
+# AI 志愿助手（DeepSeek / OpenAI 兼容接口）。未配置 API Key 时前端自动隐藏 AI 入口。
+ai:
+  base-url: ${AI_BASE_URL:https://api.deepseek.com/v1}
+  api-key: ${DEEPSEEK_API_KEY:}
+  model: ${AI_MODEL:deepseek-chat}
+  timeout-seconds: ${AI_TIMEOUT_SECONDS:120}
+  max-tokens: ${AI_MAX_TOKENS:8192}
