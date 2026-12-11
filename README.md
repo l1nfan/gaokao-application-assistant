@@ -34,7 +34,7 @@ fyp-server/           Spring Boot 多模块后端
 fyp-web/              Vue 3 前端
 db/                   数据表结构与业务表结构
 scripts/              数据导入、清洗、诊断与验收脚本
-docs/                 项目说明、论文素材、JMeter 报告
+docs/                 项目说明、JMeter 报告
 ```
 
 ## 本地运行
@@ -94,7 +94,11 @@ python scripts/test_gd2026.py
 node scripts/ui_smoke.mjs
 ```
 
-更多说明见 [docs/项目说明.md](docs/项目说明.md)、[docs/论文素材.md](docs/论文素材.md)。
+更多说明见 [docs/项目说明.md](docs/项目说明.md)。
+
+## 个人文稿
+
+论文、毕业设计相关文稿默认不纳入公开仓库；如需提交，需先确认内容和公开范围。
 
 ## License
 
