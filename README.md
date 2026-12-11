@@ -11,6 +11,7 @@
 - 智能推荐：结合考生档案与家庭偏好生成冲/稳/保清单
 - 志愿填报：方案 CRUD、拖拽排序、确认提交、家长只读查看
 - 方案评估：概率内核、风险等级、方案对比、CSV/PDF 导出、只读分享
+- AI 志愿助手（DeepSeek）：推荐页内嵌“一句话帮我填条件 + AI 解读”，方案评估页内嵌“AI 体检”；不新增独立 AI 页面，AI 不直接计算位次/概率
 - 游客浏览：未登录可查公共数据、体验智能推荐；加入方案/保存等操作提示登录
 - 管理后台：数据总览、趋势图、用户管理、参数配置、数据导入状态
 - 方案分享：8 位只读分享码，公开 `/share/{code}` 页面，不含账号隐私
@@ -19,6 +20,7 @@
 
 - 后端：Spring Boot 3.4、Spring Cloud Gateway、MyBatis-Plus、MySQL 8、Redis、JWT、PDFBox
 - 前端：Vue 3、Vite 6、Element Plus、ECharts、Pinia、Vue Router
+- AI：DeepSeek OpenAI 兼容接口（可配置 Base URL/模型；未配置 Key 时 AI 入口自动隐藏，不影响原有功能）
 - 数据：招生计划约 329 万行、专业录取约 252 万行、一分一段约 11.5 万行、院校投档约 53.5 万行
 - 测试：Python 接口验收脚本、Edge headless UI 冒烟、JMeter 并发测试
 
@@ -47,21 +49,26 @@ docs/                 项目说明、JMeter 报告
    python scripts/refresh_major_stats.py
    python scripts/refresh_filter_options.py
    ```
-4. 启动后端（Windows）：
+4. 一键启动后端和前端：
    ```text
-   cd fyp-server
-   .\restart-service.ps1 -Module user-service -Port 8081 -HealthPath /api/user/ping
-   .\restart-service.ps1 -Module data-service -Port 8082 -HealthPath /api/data/ping
-   .\restart-service.ps1 -Module recommend-service -Port 8083 -HealthPath /api/recommend/ping
-   .\restart-service.ps1 -Module gaokao-gateway -Port 8080 -HealthPath /actuator/health
+   powershell -ExecutionPolicy Bypass -File scripts/start-dev.ps1
    ```
-5. 启动前端：
+   也可以按模块手动启动（见 `fyp-server/restart-service.ps1`）。
+5. 访问 `http://127.0.0.1:5173/`。
+6. 生产构建：
    ```text
-   cd fyp-web
-   npm install
-   npm run dev
+   powershell -ExecutionPolicy Bypass -File scripts/build-prod.ps1
    ```
-6. 访问 `http://127.0.0.1:5173/`。
+7. 可选：配置 AI 志愿助手（DeepSeek）
+   - 复制 `fyp-server/.env.example` 为 `fyp-server/.env`，或在已有 `.env` 中补充：
+     ```text
+     DEEPSEEK_API_KEY=sk-你的Key
+     AI_BASE_URL=https://api.deepseek.com/v1
+     AI_MODEL=deepseek-chat
+     ```
+   - 重启 `recommend-service` 后，推荐页会显示“AI 帮我填条件/解读本次结果”，方案评估页会显示“AI 体检”。
+   - 未配置 Key 时前端自动隐藏 AI 入口；AI 只发送省份、分数、位次、科类与偏好，不发送姓名、手机号、账号。
+   - 第一版不新增 AI 路由/导航页，全部嵌入现有推荐页和方案评估页。
 
 ## 演示账号
 
@@ -76,7 +83,9 @@ docs/                 项目说明、JMeter 报告
 ## 数据说明
 
 - 历史数据覆盖 2022–2025 年。
-- 2026 年已补充广东省一分一段、控制线和本科批院校专业组投档线；2026 专业级录取明细尚未统一公开。
+- 2026 年已补充广东省一分一段、控制线和本科批院校专业组投档线；并从深圳大学官方招生网补充 2026 广东分专业录取 145 行（物理 105 / 历史 40），其他学校 2026 专业级数据仍需逐校补充。
+- 概率内核支持 `EASIEST/HARDEST/MEDIAN` 三种院校专业门槛聚合策略，可在 `sys_config.model.aggregate.strategy` 配置；默认 EASIEST。
+- 分享码 30 天有效；登录/推荐/公共数据接口在网关限流。
 - 大型原始数据集、数据库备份、`.env`、构建产物和本机临时文件不纳入 Git。
 - 西藏暂无一分一段数据；2021 年及以前没有源数据。
 
@@ -91,8 +100,15 @@ python scripts/test_module8.py
 python scripts/test_module9.py
 python scripts/test_module10.py
 python scripts/test_gd2026.py
+python scripts/test_model_strategies.py
+python scripts/test_ai.py
 node scripts/ui_smoke.mjs
 ```
+
+AI 功能验收（需要先配置 DeepSeek Key）：
+- 推荐页：输入一句话 → 确认条件 → 生成推荐 → 生成 AI 解读；
+- 方案评估页：点击“AI 体检”，检查问题/依据/建议是否来自当前方案数据；
+- 未配置 Key 时：AI 入口隐藏，原表单、推荐和方案评估不受影响。
 
 更多说明见 [docs/项目说明.md](docs/项目说明.md)。
 
