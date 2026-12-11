@@ -1,0 +1,70 @@
+import http from './http'
+
+/** 注册 */
+export function register(data) {
+  return http.post('/user/auth/register', data)
+}
+
+/** 登录 */
+export function login(data) {
+  return http.post('/user/auth/login', data)
+}
+
+/** 登出 */
+export function logout() {
+  return http.post('/user/auth/logout')
+}
+
+/** 当前登录用户 */
+export function getMe() {
+  return http.get('/user/auth/me')
+}
+
+/** 发送找回密码验证码 */
+export function sendCaptcha(account) {
+  return http.post('/user/auth/captcha', null, { params: { account } })
+}
+
+/** 重置密码 */
+export function resetPassword(data) {
+  return http.post('/user/auth/reset-password', data)
+}
+
+/** 登录后修改密码 */
+export function changePassword(data) {
+  return http.post('/user/auth/change-password', data)
+}
+
+/** 考生档案 */
+export function getMyProfile() {
+  return http.get('/user/profile')
+}
+
+export function updateMyProfile(data) {
+  return http.put('/user/profile', data)
+}
+
+/** 考生邀请码 */
+export function getInviteCode() {
+  return http.get('/user/parent/invite-code')
+}
+
+/** 考生重新生成邀请码（旧码立即失效） */
+export function refreshInviteCode() {
+  return http.post('/user/parent/invite-code/refresh')
+}
+
+/** 家长：绑定考生 */
+export function bindStudent(data) {
+  return http.post('/user/parent/bind', data)
+}
+
+/** 家长：已绑定考生列表 */
+export function listMyStudents() {
+  return http.get('/user/parent/students')
+}
+
+/** 家长：解绑 */
+export function unbindStudent(studentUserId) {
+  return http.delete(`/user/parent/students/${studentUserId}`)
+}
