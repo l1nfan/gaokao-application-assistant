@@ -24,7 +24,7 @@ CREATE TABLE sys_user (
   PRIMARY KEY (id),
   UNIQUE KEY uk_username (username),
   KEY idx_phone (phone),
-  KEY idx_email (email),
+  UNIQUE KEY uk_email (email),
   KEY idx_role  (role)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
 

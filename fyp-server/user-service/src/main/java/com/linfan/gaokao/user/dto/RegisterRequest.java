@@ -1,5 +1,6 @@
 package com.linfan.gaokao.user.dto;
 
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -23,7 +24,11 @@ public class RegisterRequest {
     private String role;
 
     private String phone;
+    @Email(message = "邮箱格式不正确")
+    @Size(max = 100, message = "邮箱过长")
     private String email;
+    /** 注册邮箱验证码；填写 email 时必填 */
+    private String code;
 
     public String getUsername() {
         return username;
@@ -63,5 +68,13 @@ public class RegisterRequest {
 
     public void setEmail(String email) {
         this.email = email;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public void setCode(String code) {
+        this.code = code;
     }
 }

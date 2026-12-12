@@ -36,6 +36,7 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/api/user/auth/login",
             "/api/user/auth/register",
             "/api/user/auth/captcha",
+            "/api/user/auth/email-code",
             "/api/user/auth/reset-password",
             "/api/user/ping"
     );

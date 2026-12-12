@@ -40,8 +40,16 @@
                 <el-radio value="PARENT">家长</el-radio>
               </el-radio-group>
             </el-form-item>
-            <el-form-item label="手机号">
-              <el-input v-model="regForm.phone" placeholder="选填，用于找回密码" />
+            <el-form-item label="邮箱">
+              <el-input v-model="regForm.email" placeholder="用于接收注册验证码和找回密码" />
+            </el-form-item>
+            <el-form-item label="验证码">
+              <div class="captcha-row">
+                <el-input v-model="regForm.code" placeholder="6 位数字" />
+                <el-button :loading="registerSending" :disabled="registerCountdown > 0" @click="onSendRegisterCode">
+                  {{ registerCountdown > 0 ? `${registerCountdown}s 后重发` : '获取验证码' }}
+                </el-button>
+              </div>
             </el-form-item>
             <el-form-item>
               <el-button type="primary" :loading="loading" style="width: 100%" @click="onRegister">注册</el-button>
@@ -52,13 +60,15 @@
         <!-- 找回密码 -->
         <el-tab-pane label="找回密码" name="reset">
           <el-form :model="resetForm" label-width="80px">
-            <el-form-item label="账号">
-              <el-input v-model="resetForm.account" placeholder="注册时填写的手机号或邮箱" />
+            <el-form-item label="邮箱/手机号">
+              <el-input v-model="resetForm.account" placeholder="手机号或邮箱" />
             </el-form-item>
             <el-form-item label="验证码">
               <div class="captcha-row">
                 <el-input v-model="resetForm.code" placeholder="6 位数字" />
-                <el-button :loading="sending" @click="onSendCaptcha">获取验证码</el-button>
+                <el-button :loading="resetSending" :disabled="resetCountdown > 0" @click="onSendResetCode">
+                  {{ resetCountdown > 0 ? `${resetCountdown}s 后重发` : '获取验证码' }}
+                </el-button>
               </div>
             </el-form-item>
             <el-form-item label="新密码">
@@ -71,7 +81,7 @@
               <el-button type="primary" :loading="loading" style="width: 100%" @click="onReset">重置密码</el-button>
             </el-form-item>
           </el-form>
-          <div class="hint">演示环境：验证码会直接显示在页面上</div>
+          <div class="hint">验证码会发送到注册邮箱；本地 mock 模式会直接填入</div>
         </el-tab-pane>
       </el-tabs>
     </el-card>
@@ -79,7 +89,7 @@
 </template>
 
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
@@ -91,13 +101,18 @@ const auth = useAuthStore()
 
 const activeTab = ref(route.query.tab === 'register' ? 'register' : 'login')
 const loading = ref(false)
-const sending = ref(false)
+const registerSending = ref(false)
+const resetSending = ref(false)
+const registerCountdown = ref(0)
+const resetCountdown = ref(0)
+const registerTimer = ref(null)
+const resetTimer = ref(null)
 // 初始管理员账号提示只在开发环境展示，生产构建时该文案会被常量折叠剔除
 const isDev = import.meta.env.DEV
 const devAdminHint = import.meta.env.DEV ? '初始管理员账号：admin / admin123' : ''
 
 const loginForm = reactive({ username: '', password: '' })
-const regForm = reactive({ username: '', password: '', confirmPassword: '', role: 'STUDENT', phone: '' })
+const regForm = reactive({ username: '', password: '', confirmPassword: '', email: '', code: '', role: 'STUDENT' })
 const resetForm = reactive({ account: '', code: '', newPassword: '', confirmPassword: '' })
 
 const ROLE_HOME = {
@@ -139,6 +154,10 @@ async function onRegister() {
     ElMessage.warning('两次输入的密码不一致，请重新输入')
     return
   }
+  if (!regForm.email || !regForm.code) {
+    ElMessage.warning('请填写邮箱并获取邮箱验证码')
+    return
+  }
   loading.value = true
   try {
     const { confirmPassword, ...payload } = regForm
@@ -148,34 +167,72 @@ async function onRegister() {
     loginForm.password = ''
     regForm.password = ''
     regForm.confirmPassword = ''
+    regForm.code = ''
     activeTab.value = 'login'
   } finally {
     loading.value = false
   }
 }
 
-async function onSendCaptcha() {
-  if (!resetForm.account) {
-    ElMessage.warning('请先填写账号（手机号或邮箱）')
+function startCountdown(refValue, timerRef) {
+  refValue.value = 60
+  clearInterval(timerRef.value)
+  timerRef.value = setInterval(() => {
+    if (refValue.value <= 1) {
+      clearInterval(timerRef.value)
+      refValue.value = 0
+    } else {
+      refValue.value -= 1
+    }
+  }, 1000)
+}
+
+async function onSendRegisterCode() {
+  if (!regForm.email) {
+    ElMessage.warning('请先填写邮箱')
     return
   }
-  sending.value = true
+  registerSending.value = true
   try {
-    const data = await authApi.sendCaptcha(resetForm.account)
+    const data = await authApi.sendEmailCode(regForm.email, 'REGISTER')
+    if (data.mock) {
+      regForm.code = data.code
+      ElMessage.success(`演示模式，验证码已填入：${data.code}（${data.expireSeconds} 秒内有效）`)
+    } else {
+      ElMessage.success('验证码已发送到邮箱，请查收')
+    }
+    startCountdown(registerCountdown, registerTimer)
+  } finally {
+    registerSending.value = false
+  }
+}
+
+async function onSendResetCode() {
+  if (!resetForm.account) {
+    ElMessage.warning('请先填写注册邮箱')
+    return
+  }
+  resetSending.value = true
+  try {
+    const account = resetForm.account.trim()
+    const data = account.includes('@')
+      ? await authApi.sendEmailCode(account, 'RESET')
+      : await authApi.sendCaptcha(account)
     if (data.mock) {
       resetForm.code = data.code
       ElMessage.success(`演示模式，验证码已填入：${data.code}（${data.expireSeconds} 秒内有效）`)
     } else {
-      ElMessage.success('验证码已发送')
+      ElMessage.success('验证码已发送，请查收')
     }
+    startCountdown(resetCountdown, resetTimer)
   } finally {
-    sending.value = false
+    resetSending.value = false
   }
 }
 
 async function onReset() {
   if (!resetForm.account || !resetForm.code || !resetForm.newPassword || !resetForm.confirmPassword) {
-    ElMessage.warning('请填写账号、验证码、新密码和确认密码')
+    ElMessage.warning('请填写邮箱、验证码、新密码和确认密码')
     return
   }
   if (resetForm.newPassword !== resetForm.confirmPassword) {
@@ -199,6 +256,11 @@ async function onReset() {
     loading.value = false
   }
 }
+
+onUnmounted(() => {
+  clearInterval(registerTimer.value)
+  clearInterval(resetTimer.value)
+})
 </script>
 
 <style scoped>

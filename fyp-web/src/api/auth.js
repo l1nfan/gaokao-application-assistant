@@ -20,9 +20,14 @@ export function getMe() {
   return http.get('/user/auth/me')
 }
 
-/** 发送找回密码验证码 */
+/** 发送找回密码验证码（兼容旧手机号 mock 接口） */
 export function sendCaptcha(account) {
   return http.post('/user/auth/captcha', null, { params: { account } })
+}
+
+/** 发送邮箱验证码：scene = REGISTER / RESET */
+export function sendEmailCode(email, scene) {
+  return http.post('/user/auth/email-code', { email, scene })
 }
 
 /** 重置密码 */

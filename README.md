@@ -69,6 +69,19 @@ docs/                 项目说明、JMeter 报告
    - 重启 `recommend-service` 后，推荐页会显示“AI 帮我填条件/解读本次结果”，方案评估页会显示“AI 体检”。
    - 未配置 Key 时前端自动隐藏 AI 入口；AI 只发送省份、分数、位次、科类与偏好，不发送姓名、手机号、账号。
    - 第一版不新增 AI 路由/导航页，全部嵌入现有推荐页和方案评估页。
+8. 可选：配置 QQ 邮箱验证码
+   - 在 `fyp-server/.env` 中填写：
+     ```text
+     MAIL_ENABLED=true
+     MAIL_HOST=smtp.qq.com
+     MAIL_PORT=465
+     MAIL_USERNAME=你的QQ邮箱@qq.com
+     MAIL_AUTH_CODE=QQ邮箱SMTP授权码
+     MAIL_FROM=你的QQ邮箱@qq.com
+     ```
+   - `MAIL_AUTH_CODE` 是 QQ 邮箱设置中开启 SMTP 后生成的授权码，不是登录密码。
+   - 重启 `user-service` 后，注册和找回密码会通过邮箱发送 6 位验证码；本地将 `MAIL_ENABLED=false` 时返回 mock 验证码，便于开发调试。
+   - 注册邮箱会写入 `sys_user.email`，并受唯一索引保护；找回密码支持新邮箱账号和旧手机号账号两种方式。
 
 ## 演示账号
 

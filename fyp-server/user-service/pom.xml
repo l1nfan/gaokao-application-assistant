@@ -54,6 +54,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-data-redis</artifactId>
     </dependency>
+    <!-- 注册/找回密码邮箱验证码（QQ 邮箱 SMTP） -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-mail</artifactId>
+    </dependency>
     <!-- 仅使用 BCrypt 密码编码器；登录鉴权在网关统一完成，不引入完整 Security 过滤器链 -->
     <dependency>
       <groupId>org.springframework.security</groupId>

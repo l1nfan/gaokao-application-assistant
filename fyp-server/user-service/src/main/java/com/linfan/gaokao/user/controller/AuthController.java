@@ -3,6 +3,7 @@ package com.linfan.gaokao.user.controller;
 import com.linfan.gaokao.common.Result;
 import com.linfan.gaokao.common.UserContext;
 import com.linfan.gaokao.user.dto.ChangePasswordRequest;
+import com.linfan.gaokao.user.dto.EmailCodeRequest;
 import com.linfan.gaokao.user.dto.LoginRequest;
 import com.linfan.gaokao.user.dto.LoginResponse;
 import com.linfan.gaokao.user.dto.RegisterRequest;
@@ -53,6 +54,12 @@ public class AuthController {
     @GetMapping("/me")
     public Result<UserVO> me() {
         return Result.ok(authService.currentUser(UserContext.getUserId()));
+    }
+
+    /** 发送邮箱验证码（注册 REGISTER / 找回密码 RESET），QQ 邮箱 SMTP 发送 */
+    @PostMapping("/email-code")
+    public Result<Map<String, Object>> emailCode(@Valid @RequestBody EmailCodeRequest req) {
+        return Result.ok(authService.sendEmailCode(req));
     }
 
     /** 发送找回密码验证码（按手机号或邮箱） */

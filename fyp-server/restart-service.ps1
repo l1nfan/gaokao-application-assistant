@@ -68,6 +68,13 @@ if ($env:DEEPSEEK_API_KEY) { $cmdLines += ('set "DEEPSEEK_API_KEY=' + $env:DEEPS
 if ($env:AI_BASE_URL) { $cmdLines += ('set "AI_BASE_URL=' + $env:AI_BASE_URL + '"') }
 if ($env:AI_MODEL) { $cmdLines += ('set "AI_MODEL=' + $env:AI_MODEL + '"') }
 if ($env:AI_TIMEOUT_SECONDS) { $cmdLines += ('set "AI_TIMEOUT_SECONDS=' + $env:AI_TIMEOUT_SECONDS + '"') }
+if ($env:MAIL_ENABLED) { $cmdLines += ('set "MAIL_ENABLED=' + $env:MAIL_ENABLED + '"') }
+if ($env:MAIL_HOST) { $cmdLines += ('set "MAIL_HOST=' + $env:MAIL_HOST + '"') }
+if ($env:MAIL_PORT) { $cmdLines += ('set "MAIL_PORT=' + $env:MAIL_PORT + '"') }
+if ($env:MAIL_USERNAME) { $cmdLines += ('set "MAIL_USERNAME=' + $env:MAIL_USERNAME + '"') }
+if ($env:MAIL_AUTH_CODE) { $cmdLines += ('set "MAIL_AUTH_CODE=' + $env:MAIL_AUTH_CODE + '"') }
+if ($env:MAIL_FROM) { $cmdLines += ('set "MAIL_FROM=' + $env:MAIL_FROM + '"') }
+if ($env:CAPTCHA_MOCK) { $cmdLines += ('set "CAPTCHA_MOCK=' + $env:CAPTCHA_MOCK + '"') }
 $cmdLines += ('"' + $java + '" -jar "' + $jarPath + '" --server.port=' + $Port + ' > "' + $log + '" 2> "' + $err + '"')
 Set-Content -LiteralPath $cmdFile -Value $cmdLines -Encoding ascii
 $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', ('"' + $cmdFile + '"')) `

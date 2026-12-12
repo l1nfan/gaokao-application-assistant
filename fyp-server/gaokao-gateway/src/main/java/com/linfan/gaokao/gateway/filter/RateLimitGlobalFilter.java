@@ -67,7 +67,9 @@ public class RateLimitGlobalFilter implements GlobalFilter, Ordered {
             return new Rule("login", 30);
         }
         if (HttpMethod.POST.equals(method)
-                && ("/api/user/auth/captcha".equals(path) || "/api/user/auth/reset-password".equals(path))) {
+                && ("/api/user/auth/captcha".equals(path)
+                || "/api/user/auth/email-code".equals(path)
+                || "/api/user/auth/reset-password".equals(path))) {
             return new Rule("auth", 20);
         }
         if (HttpMethod.POST.equals(method) && "/api/recommend/recommendation".equals(path)) {
